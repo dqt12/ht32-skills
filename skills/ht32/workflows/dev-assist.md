@@ -18,6 +18,10 @@
 - **组件锁定清单**（存在时）：`manifest/components-lock.json` 记录 `component_id` / `tag` / `commit` / 导出目录 / 逐文件 SHA256；本轮涉及这些组件时按锁定清单的组件与 tag/commit 走 MCP，不假定「最新 tag」，**不读本机 Git 历史**
 - 老工程无清单 → 不假定组件版本：需要时用 `list_components` 重新发现并**询问用户**确认组件与 tag
 - 不存在 → 先跑 **project-context**（init）生成；用户无法提供芯片型号等必要信息时**阻断写码**
+- **IAP/AP 续开发可支持**：IAP+AP 双区 / Bootloader / OTA 属续开发可实现的场景，取证走 wiki MCP
+  （`ht32-iap`、`isp-iap`、`ht32-dual-image` 知识页，以及 `example_iap_ap` / `application_iap` 原档），
+  按维护的知识实现 Flash 分区、跳转、更新协议与联合工程；**不得凭记忆编造**。注意：新建工程导出
+  （`export_project_bundle`）不直接产出 IAP+AP 联合工程，需先建基础工程再按本流程改造
 - 同时初始化第 9 节本次任务计划（步骤 ID + 全部 `[ ]`）；完成一步勾一步，勾选必须有证据
 - **Git 状态**：读第 8 节「项目追加约定」的 `Git：…` 记录；无仓库且无记录 → 按
   `references/git.md` 第 2 节询问一次是否启用 Git；已有仓库但无记录 → 先问一次是否自动提交

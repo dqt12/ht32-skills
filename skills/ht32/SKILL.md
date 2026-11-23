@@ -1,6 +1,6 @@
 ---
 name: ht32
-version: 1.1.2
+version: 1.1.7
 description: >-
   HT32 单一主入口：芯片选型咨询、从零新建工程、已有工程续开发（写码/改码/修 bug）、
   同系列型号迁移（如 HT32F50230 → HT32F50241）、环境检测、HT32_PROJECT.md 生成与更新、
@@ -118,6 +118,9 @@ python "<global-skill-root>\_ht32-runtime\ht32.py" workflow run --project "<proj
 - **写码约定**：`references/code-style.md`（分层命名 / 类型 / 注释）+ 工程 `HT32_PROJECT.md` 第 8 节
   + `.clang-format`（排版唯一源）。既有工程先定风格基线（沿用现有风格 / 采用 skill 规范，
   见 `workflows/dev-assist.md` 第 2 步）；RTOS 不在本 Skill 覆盖范围
+- **IAP/OTA 联合工程**：`export_project_bundle` 只产出单个自包含 Keil 工程，**新建工程时不直接导出**
+  IAP+AP 等 OTA 联合工程（须明确告知用户）；但 **续开发可支持**——按 wiki MCP 的 IAP 知识
+  （`ht32-iap` / `isp-iap` / `example_iap_ap`）在已有工程上实现 Flash 分区、跳转与更新协议
 
 ## 安全边界
 

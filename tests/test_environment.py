@@ -7,7 +7,7 @@ from unittest.mock import patch
 from ht32_runtime.environment import (_decode_console_bytes, _registry_serial_descriptions,
                                      _serial_port_descriptions, check_environment, dfp_requirement_status,
                                      enumerate_cmsis_dap, enumerate_serial_port_details,
-                                     parse_dfp_pack, read_dfp_requirement)
+                                     keil_jlink_dll, parse_dfp_pack, read_dfp_requirement)
 
 
 class FakeRegistry:
@@ -190,6 +190,45 @@ class EnvironmentTest(unittest.TestCase):
         self.assertFalse(cmsis["available"])
         self.assertEqual(cmsis["items"], [])
         self.assertEqual(cmsis["suspected"], ["FriendlyName=Acme DAP Adapter"])
+
+
+class KeilJLinkDllTest(unittest.TestCase):
+    """Keil ARM\\Segger\\JLinkARM.dll 与独立 J-Link 软件的版本比对。"""
+
+    def test_outdated_keil_dll_is_reported(self):
+        with tempfile.TemporaryDirectory() as root:
+            keil = Path(root) / "Keil_v5"
+            (keil / "ARM" / "Segger").mkdir(parents=True)
+            (keil / "ARM" / "Segger" / "JLinkARM.dll").write_bytes(b"")
+            segger = Path(root) / "JLink"
+            segger.mkdir()
+            (segger / "JLinkARM.dll").write_bytes(b"")
+            versions = {str((keil / "ARM" / "Segger" / "JLinkARM.dll").resolve()): "6.10.9.0",
+                        str((segger / "JLinkARM.dll").resolve()): "7.56.4.0"}
+            with patch("ht32_runtime.environment._windows_file_version",
+                       side_effect=lambda p: versions.get(str(Path(p).resolve()))):
+                info = keil_jlink_dll(str(keil / "UV4" / "UV4.exe"), str(segger / "JLink.exe"))
+        self.assertEqual(info["status"], "outdated")
+        self.assertEqual(info["keil_version"], "6.10.9.0")
+        self.assertEqual(info["segger_version"], "7.56.4.0")
+
+    def test_matching_or_newer_keil_dll_is_ok(self):
+        with tempfile.TemporaryDirectory() as root:
+            keil = Path(root) / "Keil_v5"
+            (keil / "ARM" / "Segger").mkdir(parents=True)
+            (keil / "ARM" / "Segger" / "JLinkARM.dll").write_bytes(b"")
+            segger = Path(root) / "JLink"
+            segger.mkdir()
+            (segger / "JLinkARM.dll").write_bytes(b"")
+            versions = {str((keil / "ARM" / "Segger" / "JLinkARM.dll").resolve()): "7.56.4.0",
+                        str((segger / "JLinkARM.dll").resolve()): "7.56.4.0"}
+            with patch("ht32_runtime.environment._windows_file_version",
+                       side_effect=lambda p: versions.get(str(Path(p).resolve()))):
+                info = keil_jlink_dll(str(keil / "UV4" / "UV4.exe"), str(segger / "JLink.exe"))
+        self.assertEqual(info["status"], "ok")
+
+    def test_unknown_when_dlls_absent(self):
+        self.assertEqual(keil_jlink_dll(None, None)["status"], "unknown")
 
 
 class DfpRequirementTest(unittest.TestCase):

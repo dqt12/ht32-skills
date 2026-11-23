@@ -63,9 +63,9 @@ class KeilConfigTest(unittest.TestCase):
         self.assertEqual(len(report["changed"]), 4)
         project, option = self.read(self.uvprojx), self.read(self.uvoptx)
 
-        self.assertIn(r"<Driver>BIN\JL2CM3.dll</Driver>", project)
-        self.assertIn(r"<Flash2>BIN\JL2CM3.dll</Flash2>", project)
-        self.assertIn(r"<pMon>BIN\JL2CM3.dll</pMon>", option)
+        self.assertIn(r"<Driver>Segger\JL2CM3.dll</Driver>", project)
+        self.assertIn(r"<Flash2>Segger\JL2CM3.dll</Flash2>", project)
+        self.assertIn(r"<pMon>Segger\JL2CM3.dll</pMon>", option)
         name = keil_config._registry_name(option, "JL2CM3")
         self.assertTrue(name.startswith("-U20080643 -O78"), name)  # 序列号在最前，驱动前缀紧跟
         self.assertNotIn("-O206", name)                     # 不把 CMSIS 前缀拼进来
@@ -77,8 +77,8 @@ class KeilConfigTest(unittest.TestCase):
         for path in (self.uvprojx, self.uvoptx):
             ET.parse(path)
             self.assertTrue(path.read_bytes().startswith(b"\xef\xbb\xbf") if path is self.uvoptx else True)
-        self.assertEqual(report["after"]["pmon"], r"BIN\JL2CM3.dll")
-        self.assertEqual(report["after"]["driver"], r"BIN\JL2CM3.dll")
+        self.assertEqual(report["after"]["pmon"], r"Segger\JL2CM3.dll")
+        self.assertEqual(report["after"]["driver"], r"Segger\JL2CM3.dll")
 
     def test_switch_back_to_cmsis_is_reversible(self):
         keil_config.switch(self.uvprojx, "jlink", speed_khz=1000)
@@ -101,7 +101,7 @@ class KeilConfigTest(unittest.TestCase):
         self.assertIsNone(report["backup"])
         self.assertEqual((self.read(self.uvprojx), self.read(self.uvoptx)), before)
         self.assertEqual(sorted(p.name for p in self.root.iterdir()), ["demo.uvoptx", "demo.uvprojx"])
-        self.assertEqual(report["after"]["pmon"], r"BIN\JL2CM3.dll")
+        self.assertEqual(report["after"]["pmon"], r"Segger\JL2CM3.dll")
 
     def test_switch_backs_up_before_writing(self):
         report = keil_config.switch(self.uvprojx, "jlink")
@@ -160,7 +160,7 @@ class KeilConfigureBackendTest(unittest.TestCase):
     def test_configure_switches_and_reports_next_steps(self):
         result = KeilBackend(None).configure(self.ctx(), debugger="jlink", speed_khz=1000)
         self.assertEqual(result.status, "ok")
-        self.assertEqual(result.observations["after"]["driver"], r"BIN\JL2CM3.dll")
+        self.assertEqual(result.observations["after"]["driver"], r"Segger\JL2CM3.dll")
         self.assertIn("uvoptx", result.artifacts)
         self.assertIn("Max Clock", " ".join(result.observations["next_steps"]))
         self.assertEqual(result.warnings, [])
@@ -188,7 +188,7 @@ class KeilConfigureBackendTest(unittest.TestCase):
         result = KeilBackend(None).configure(ctx, debugger="jlink")
         self.assertEqual(result.status, "warn")
         self.assertIn("uv4_exe", " ".join(result.warnings))
-        self.assertEqual(result.observations["after"]["driver"], r"BIN\JL2CM3.dll")
+        self.assertEqual(result.observations["after"]["driver"], r"Segger\JL2CM3.dll")
 
 
 if __name__ == "__main__":

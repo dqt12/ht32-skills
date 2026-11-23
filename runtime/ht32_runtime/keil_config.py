@@ -50,7 +50,9 @@ DRIVERS: dict[str, Driver] = {
     "jlink": Driver(
         name="jlink",
         label="J-Link（Keil 的 J-LINK / J-TRACE Cortex 驱动）",
-        pmon=r"BIN\JL2CM3.dll",
+        # Keil 的 J-Link 驱动装在 ARM\Segger\，pMon 是相对 ARM\ 的路径；
+        # 写成 BIN\JL2CM3.dll 会让 UV4 报 Cannot load driver。
+        pmon=r"Segger\JL2CM3.dll",
         key="JL2CM3",
         dll_names=("JL2CM3.dll",),
         head="-O78 -S0 -A0 -C0 -JU1 -JI127.0.0.1 -JP0 -RST0",

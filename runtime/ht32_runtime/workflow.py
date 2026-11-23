@@ -140,6 +140,11 @@ def execute_workflow(ctx: OperationContext, steps: Sequence[WorkflowStep], *,
             summary["artifacts"] = current.artifacts
         if current.error is not None:
             summary["error"] = current.error
+        if current.warnings:
+            # 步骤级告警（如全局日志目录不可写）必须上浮到流程结果，否则只剩
+            # 「流程状态未写入」一条，用户看不到真正原因（LOG_UNAVAILABLE）。
+            summary["warnings"] = list(current.warnings)
+            result.warnings.extend(current.warnings)
         summaries.append(summary)
         if observe is not None and step.operation == "flash" and current.status != "error":
             # 先开后烧：记下「烧录命令返回」时的字节数与时刻；真正的复位分界在采集结束后

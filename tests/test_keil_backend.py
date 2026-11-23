@@ -181,6 +181,19 @@ class KeilBackendTest(unittest.TestCase):
         self.assertIsNone(result.log_path)
         self.assertTrue(any("HT32_SKILLS_HOME" in item for item in result.warnings))
 
+    def test_unwritable_log_dir_does_not_fake_flash_stages(self):
+        """日志目录不可写且 UV4 stdout 为空时，不得产出全 false 的 flash 阶段（会被误读成烧录失败）。"""
+        ctx = self.ctx()
+        blocker = self.root / "blocked"
+        blocker.write_text("x", encoding="utf-8")
+        ctx.logs_dir = blocker / "logs"
+
+        result = KeilBackend(Runner()).flash(ctx)
+
+        self.assertEqual(result.status, "warn")
+        self.assertNotIn("summary", result.observations)
+        self.assertTrue(any("HT32_SKILLS_HOME" in item for item in result.warnings))
+
     def test_uv4_tool_log_becomes_primary_log_and_yields_summary(self):
         """UV4 的真实输出在 `-o` 日志里：log_path 指向它，并摘出编译统计。"""
         text = ("Build target 'Demo'\ncompiling main.c...\nProgram Size: Code=2464 RO-data=100 "

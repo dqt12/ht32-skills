@@ -249,11 +249,23 @@ def _execute(args):
                 "在工程目录执行或传 --project <工程目录> 可纳入工程上下文")
         required = result.observations["uv4"]["available"] if debugger.backend == "keil" else result.observations["jlink_tools"]["available"]
         if not required:
-            result.error = {"message": f"当前 {debugger.backend} 场景缺少必需工具"}
+            message = f"当前 {debugger.backend} 场景缺少必需工具"
+            if debugger.backend == "jlink":
+                message += ("：请先安装 J-Link 软件（https://www.segger.com/downloads/jlink/，建议 V756d）"
+                            "与 HT32_J-Link_Plugin（固件库 Tools\\HT32_J-Link_Plugin.exe，"
+                            "或 https://www.holtek.com.cn/ice）")
+            result.error = {"message": message}
             return result.finish("blocked")
         optional_missing = [key for key in ("dfp", "cmsis_dap", "serial_ports", "clang_format") if not result.observations[key]["available"]]
         if optional_missing:
             result.warnings.append("未检测到: " + ", ".join(optional_missing))
+        dll = result.observations.get("keil_jlink_dll") or {}
+        if dll.get("status") == "outdated":
+            result.warnings.append(
+                f"Keil 的 JLinkARM.dll 版本 {dll['keil_version']} 低于 J-Link 软件 "
+                f"{dll['segger_version']}：旧 DLL 不认识新探针固件，Keil 调试/烧录会报 "
+                "'SWD interface is not supported' / 'Unable to retrieve firmware info'。"
+                f"请把 {dll['segger_path']} 复制到 {Path(dll['keil_path']).parent} 覆盖旧版后重试。")
         requirement = result.observations["dfp"].get("requirement")
         if requirement:
             hint = requirement["bundled"] or f'{requirement["pack"]} >= {requirement["min_version"]}'

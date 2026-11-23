@@ -63,6 +63,8 @@
 | Keil5 | 无法基线编译/烧录 | 安装 Keil MDK v5（UV4 位于 `<Keil>\UV4\UV4.exe`）；或在全局 `.ht32-skills/config.json` 的 `tools.uv4_exe` 配置路径 |
 | HT32 DFP | 编译报找不到器件 | **随包 DFP 优先**：导出工程自带 `utilities/pack/<Vendor>.<Name>.<x.y.z>.pack`，双击安装；本机已装同名且版本 ≥ 要求可跳过。无工程时用 Keil Pack Installer 装 Holtek HT32 DFP |
 | CMSIS-DAP | 无法烧录/在线调试 | 接上调试板并确认驱动（HID/WinUSB）。合泰探针（`VID_04D9&PID_802F/807C`）在 HID 固件模式下接口名通用，靠 VID+PID 识别；插着却报未检测到 → 按 **skill_defect** 上报 code MCP `submit_feedback` |
+| J-Link 软件（官方） | Keil 里选 J-Link 后无法调试/烧录 | 用户自行下载安装（有许可协议，无法随包分发）：<https://www.segger.com/downloads/jlink/>，建议 V756d（过高版本可能与 HT32 插件不兼容） |
+| HT32_J-Link_Plugin | Keil 不认 HT32 器件/报 SWD 不支持 | 合泰官方插件，随固件库资料包 `Tools\HT32_J-Link_Plugin.exe` 提供，或到 <https://www.holtek.com.cn/ice> 下载；装完驱动在 Keil 的 `ARM\Segger\` |
 | 串口 | 无法看日志 | 安装 USB 转串口驱动（CH340/CP210x 等）并接好调试串口 |
 
 > `cmsis_dap.probe_limited=true` 表示 USB 枚举受限（沙箱拦 CIM，脚本已回退注册表）：按 **unknown**
@@ -73,6 +75,7 @@
 ### 附加提示
 
 - 检测到 **J-Link**：可直接 `keil configure --project <工程> --debugger jlink`（改前备份），之后由 UV4 驱动
+- **J-Link 版本不匹配**：`env check` 的 `keil_jlink_dll.status=outdated` 表示 Keil 的 `ARM\Segger\JLinkARM.dll` 比独立 J-Link 软件旧（HT32_J-Link_Plugin 只装 `JL2CM3.dll`，不更新它）。旧 DLL 不认识新探针固件，Keil 调试/烧录会报 `SWD interface is not supported` / `Unable to retrieve firmware info`；把 J-Link 软件目录下的 `JLinkARM.dll` 复制到 Keil `ARM\Segger\` 覆盖旧版后重试
 - 检测项 8 命中：建议移到纯英文无空格路径后重建
 - e-Link32 Pro：SWD 驱动随开发环境自带；VCP 串口另需 HT32_VCP_Driver（检索 wiki `ht32-elink32-pro`）
 

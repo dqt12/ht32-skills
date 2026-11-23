@@ -4,6 +4,18 @@
 > 且必须先告知用户该通道**未经真机验收**；常规 J-Link 用法是在 Keil 工程里配调试器
 > （`workflows/keil.md` 的 `keil configure`）。不要把本工作流当作默认烧录/调试路径。
 
+## 前置条件（需用户自行安装，技能库不随包分发）
+
+| 组件 | 下载 | 说明 |
+|---|---|---|
+| J-Link 软件（SEGGER） | <https://www.segger.com/downloads/jlink/> | 有许可协议墙，无法自动下载；建议 V756d，过高版本可能与 HT32 插件不兼容 |
+| HT32_J-Link_Plugin | 固件库资料包 `Tools\HT32_J-Link_Plugin.exe`，或 <https://www.holtek.com.cn/ice> | 合泰官方插件，装完驱动在 Keil 的 `ARM\Segger\` |
+
+Keil 内使用 J-Link 时，`ARM\Segger\JLinkARM.dll` 必须与独立 J-Link 软件版本匹配：插件只装
+`JL2CM3.dll`，不会更新 `JLinkARM.dll`；旧 DLL 会报 `SWD interface is not supported` /
+`Unable to retrieve firmware info`。`env check` 的 `keil_jlink_dll.status=outdated` 会提示，
+按提示把 J-Link 软件目录的 `JLinkARM.dll` 复制到 Keil `ARM\Segger\` 覆盖即可。
+
 统一通过共享 runtime 执行完整操作：`probes`、`connect`、`flash`、`reset`、`read-memory`、`write-memory`、`registers`、`write-register`、`debug`、`rtt`。读操作可直接执行；写内存、写寄存器等破坏性操作，必须先说明目标与影响并取得用户明确确认。
 
 从主包目录向上一级定位 global skills 根目录：

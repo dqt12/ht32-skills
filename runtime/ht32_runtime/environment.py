@@ -108,6 +108,38 @@ def find_jlink_tools(tools: dict[str, str | None]) -> dict[str, str | None]:
     }
 
 
+def keil_jlink_dll(uv4: str | None, jlink_commander: str | None) -> dict[str, object]:
+    """Keil `ARM\\Segger\\JLinkARM.dll` 与独立 J-Link 软件的版本是否匹配。
+
+    HT32_J-Link_Plugin 只装 `JL2CM3.dll`，不会更新 Keil 里的 `JLinkARM.dll`；
+    旧版 DLL 不认识新探针固件，Keil 调试/烧录会报
+    `SWD interface is not supported` / `Unable to retrieve firmware info`。
+    这里只做检测与提示，不自动覆盖文件（改 Keil 安装目录需用户确认）。
+    """
+    keil_dll = None
+    if uv4:
+        candidate = Path(uv4).resolve().parent.parent / "ARM" / "Segger" / "JLinkARM.dll"
+        if candidate.is_file():
+            keil_dll = candidate
+    segger_dll = None
+    if jlink_commander:
+        candidate = Path(jlink_commander).resolve().parent / "JLinkARM.dll"
+        if candidate.is_file():
+            segger_dll = candidate
+    keil_version = _windows_file_version(str(keil_dll)) if keil_dll else None
+    segger_version = _windows_file_version(str(segger_dll)) if segger_dll else None
+    status = "unknown"
+    if keil_version and segger_version:
+        status = "outdated" if _version_key(keil_version) < _version_key(segger_version) else "ok"
+    elif keil_version:
+        status = "keil-only"
+    return {"keil_path": str(keil_dll) if keil_dll else None,
+            "keil_version": keil_version,
+            "segger_path": str(segger_dll) if segger_dll else None,
+            "segger_version": segger_version,
+            "status": status}
+
+
 def find_ht32_dfp() -> list[str]:
     roots = [Path(os.environ.get("LOCALAPPDATA", "")) / "Arm" / "Packs" / "Holtek", Path("C:/Keil_v5/ARM/PACK/Holtek")]
     return [str(path) for root in roots if root.is_dir() for path in root.glob("HT32*DFP*")]
@@ -458,6 +490,7 @@ def check_environment(tools: dict[str, str | None],
                 "requirement": dfp_requirement_status(dfp_packs, requirement)},
         "cmsis_dap": {"available": bool(cmsis["confirmed"]), "items": cmsis["confirmed"], "suspected": cmsis["suspected"]},
         "jlink_tools": {"available": bool(jlink["commander"] and jlink["gdb_server"]), "items": jlink},
+        "keil_jlink_dll": keil_jlink_dll(uv4, jlink["commander"]),
         "jlink_probes": {"available": bool(probes), "items": probes},
         "serial_ports": {"available": bool(serial), "items": serial},
         "clang_format": find_clang_format(),

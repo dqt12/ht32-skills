@@ -288,5 +288,20 @@ class WorkflowObserveTest(unittest.TestCase):
         self.assertEqual(result.observations["steps"][0]["summary"], {"errors": 0, "warnings": 0})
         self.assertEqual(result.observations["steps"][0]["artifacts"], {"tool_log": "global/uv4.log"})
 
+    def test_step_warnings_surface_in_workflow_result(self):
+        """步骤级告警（如全局日志目录不可写）必须上浮，不能只剩「流程状态未写入」。"""
+        class WarningBackend(Backend):
+            def flash(self, ctx, image=None):
+                result = super().flash(ctx, image)
+                result.warnings.append("全局日志目录不可写：请用 HT32_SKILLS_HOME 重定向")
+                return result
+
+        with tempfile.TemporaryDirectory() as home, patch.dict(os.environ, {"USERPROFILE": home}, clear=False):
+            paths = RuntimePaths.for_project(self.root)
+            result = execute_workflow(self.context(paths, WarningBackend(["warn"])), [WorkflowStep("flash", {})])
+        self.assertTrue(any("HT32_SKILLS_HOME" in item for item in result.warnings))
+        self.assertEqual(result.observations["steps"][0]["warnings"],
+                         ["全局日志目录不可写：请用 HT32_SKILLS_HOME 重定向"])
+
 
 if __name__ == "__main__": unittest.main()

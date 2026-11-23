@@ -10,7 +10,7 @@ import xml.etree.ElementTree as ET
 
 from .. import keil_config
 from ..artifacts import collect_build_artifacts, list_targets, list_uvprojx
-from ..environment import find_ht32_dfp
+from ..environment import find_ht32_dfp, keil_jlink_dll
 from ..models import OperationResult
 from ..paths import LOG_UNAVAILABLE, writable_dir
 from ..process import ToolExecutionError
@@ -168,7 +168,9 @@ def _summarize_tool_output(operation: str, text: str) -> dict[str, object]:
         summary["compiler"] = version
         if _AC6_HINT_RE.search(folder) or version.upper().startswith("V6"):
             summary["compiler_supported"] = False
-    if operation in {"flash", "debug"}:
+    # 没有可读输出（日志目录不可写、UV4 stdout 为空）时不要产出全 false 的烧录阶段：
+    # 那会被误读成「烧录失败」，实际只是没拿到日志。空文本直接跳过。
+    if operation in {"flash", "debug"} and text.strip():
         summary["flash"] = {key: (flag in text) for key, flag in _FLASH_FLAGS.items()}
     error_lines = [line.strip() for line in text.splitlines()
                    if re.search(r"\berror\b|错误", line, re.IGNORECASE) and not _COUNTS_RE.search(line)]
@@ -332,6 +334,13 @@ class KeilBackend:
         else:
             result.warnings.append("未配置 tools.uv4_exe，无法校验 Keil 里是否装了该调试器驱动；工程文件已按所选驱动写好")
         if report.get("debugger") == "jlink" and not report.get("dry_run"):
+            dll = keil_jlink_dll(ctx.tools.get("uv4_exe"), ctx.tools.get("jlink_exe"))
+            if dll.get("status") == "outdated":
+                result.warnings.append(
+                    f"Keil 的 JLinkARM.dll 版本 {dll['keil_version']} 低于 J-Link 软件 "
+                    f"{dll['segger_version']}：旧 DLL 不认识新探针固件，Keil 调试/烧录会报 "
+                    "'SWD interface is not supported'。请把 "
+                    f"{dll['segger_path']} 复制到 {Path(dll['keil_path']).parent} 覆盖旧版。")
             result.observations["next_steps"] = [
                 "在 Keil 的 Options for Target → Debug → Settings 确认 J-Link 探针与 Max Clock（建议 1MHz 起）",
                 "与 e-Link32 Pro 一样连 SWD；Vtref 不供电，目标板需独立供电",
