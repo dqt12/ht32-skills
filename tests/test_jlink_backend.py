@@ -42,6 +42,7 @@ class JLinkBackendTest(unittest.TestCase):
         runner = Runner("S/N: 123\nSerial number: 456\n"); backend = JLinkBackend(runner)
         result = backend.list_probes(self.ctx())
         self.assertEqual(result.observations["probes"], ["123"])
+        self.assertNotIn("-USBList", runner.calls[0][0]); self.assertIn("ShowEmuList", runner.scripts[0])
         backend.connect(self.ctx()); self.assertIn("device HT32F52352\nsi SWD\nspeed 500\nconnect\nexit", runner.scripts[-1])
         backend.flash(self.ctx(), self.image); self.assertIn(f"loadfile {self.image.resolve()}\nverify\nr\ng\nexit", runner.scripts[-1])
         backend.reset(self.ctx()); self.assertIn("r\ngo\nexit", runner.scripts[-1])

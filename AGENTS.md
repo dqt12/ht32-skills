@@ -2,7 +2,7 @@
 
 > 供 AI 助手 / 人类维护者快速上手本仓库；**接手新任务前请读完本文**。
 > 本仓库是 HT32 三仓库架构的**编排层**：上游 ht32-wiki（规格知识）与 ht32-code（代码知识）两个 MCP 服务，本仓库回答"什么时候调谁、怎么把本地工具链串起来"。
-> 对外说明见 [README.md](README.md)，变更史见 [log.md](log.md)（本地，不入库）与 git log——**本文不写版本沿革**。
+> 对外说明见 [README.md](README.md)，对外版本说明见 [CHANGELOG.md](CHANGELOG.md)，内部变更史见 [log.md](log.md)（本地，不入库）与 git log——**本文不写版本沿革**。
 
 ## 这是什么
 
@@ -60,7 +60,7 @@
 
 ```
 ht32-skills/
-├── AGENTS.md / README.md / VERSION / LICENSE   ← 本文 / 对外说明 / 版本事实源 / MIT
+├── AGENTS.md / README.md / CHANGELOG.md / VERSION / LICENSE   ← 本文 / 对外说明 / 对外版本说明 / 版本事实源 / MIT
 ├── log.md                      ← 操作日志（本地文件，不入库）
 ├── skills/ht32/
 │   ├── SKILL.md                ← 唯一入口：意图路由 + 后端决策 + 安全边界
@@ -93,12 +93,12 @@ ht32-skills/
 8. **项目数据边界** —— 用户工程 `.ht32-skills/` 只允许 `config.json`；state / cache / logs 写全局数据目录；**不得在用户工程内开状态目录**，也不得把构建 / 烧录 / 调试委派给宿主其他 Skill。串口观测例外：用户已有串口能力时优先用，没有才用内建 `serial`。全局目录不可写时**降级不失败**（只给 warning）；需要落盘用 `HT32_SKILLS_HOME` 重定向
 9. **统一结果契约** —— stdout 纯 JSON；`status` ∈ `ok` / `warn` / `blocked` / `error`，退出码 0 / 0 / 2 / 3，未预期异常 4；改契约必须同步测试与文档
 10. **安装不设脚本** —— 不提供、不维护任何安装脚本。安装与升级由宿主 Agent 按 README「安装」章节、用它自己平台的机制完成；**不得在仓库内维护宿主路径表**。升级只由版本检测驱动，且必须先经用户同意
-11. **公开仓库纪律** —— 不得提交内网地址 / 内部文档路径 / 部署细节 / 密钥令牌。对外地址 GitHub 与 Gitee 等价：`https://github.com/dqt12/ht32-skills.git` · `https://gitee.com/dqt12/ht32-skills.git`，文档写真实地址；内网地址用占位符
+11. **公开仓库纪律** —— 不得提交内网地址 / 内部文档路径 / 部署细节 / 密钥令牌。对外地址 GitHub 与 Gitee 等价：`https://github.com/dqt12/ht32-skills.git` · `https://gitee.com/dqt12/ht32-skills.git`，文档写真实地址；内网地址用占位符。公开提交与 tag 的作者身份用 `David Deng <dqt12@users.noreply.github.com>`，不暴露公司邮箱
 12. **提交规范** —— conventional commits；`feat/*` 分支 + no-ff 合并；每次变更追加 `log.md`（本地文件，不入库）
 13. **版本可追溯** —— 根 `VERSION` 首行与 `SKILL.md` frontmatter `version` 必须一致；改 Skill / workflows / runtime / scripts / templates 必须同步 bump；**版本值只认实测**
 14. **更新检查清单在 ht32-code 侧** —— 云端最新版只从 code MCP `check_skill_update` 取（数据源 = ht32-code 根 `skills-release.json`）；本地缓存只在 `ht32.py version`（全局目录，24h TTL）。检查必须非阻断；**升级必须先经用户同意**，下次会话生效
 15. **代码风格单一事实源** —— 只有 `references/code-style.md`（分层判定 / 命名 / 注释 / 结构）与 `assets/clang-format`（排版）。命名分层两套（驱动 PascalCase、应用 snake_case），同一文件只许一套；类型统一 `xxx_t`、每模块一个实例、禁止全局变量。改任一处必须同步模板第 8 节、project-create 复制步骤、dev-assist 写码步骤，并 bump 版本。**不得在 workflows 里另立命名规则**
-16. **VERSION 只写 3 行** —— 首行版本号 / `Date:` / `Skill: ht32`；每行单行、≤100 字符。禁止变更说明、多版本并列、run-on 长句。变更史只进 `log.md` 与 commit；新增字段先改本条
+16. **VERSION 只写 3 行** —— 首行版本号 / `Date:` / `Skill: ht32`；每行单行、≤100 字符。禁止变更说明、多版本并列、run-on 长句。变更史只进 `log.md` 与 commit；对外版本说明只进 `CHANGELOG.md`（发版时更新，见核心操作 5）；新增字段先改本条
 17. **Git 集成口径唯一** —— 只写在 `references/git.md`，workflows 只引用。仅限本地 `init` / `add` / `commit`：禁止 push、改 remote、重写历史、代设身份；已有仓库创建前有未提交改动须先确认；父仓库内的工程不初始化、不自动提交
 18. **README 与 AGENTS.md 分工** —— README 是对外门面 + **Agent 安装手册**：必须保留可执行的完整安装链（获取仓库 → 安装 Skill 与 runtime → 配置两个 MCP → 验证），不得为精简删步骤或改成"详见某文件"；设计论证、参数细节、工具清单放本文与 `references/`
 
@@ -154,6 +154,15 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate_template.ps
 - **别用保留变量名**：`$host` / `$error` / `$args` 是只读自动变量
 - **别只改一份模板**：漏改镜像会让 `test_global_contracts` 直接红
 - **别扩大受管范围**：`legacySkillNames` 只列本仓库历史上发布过的顶层目录
+
+### 5. 对外发版（GitHub / Gitee 单提交快照）
+
+1. **CHANGELOG.md 加节** —— 新公网版本一节：日期 + 对用户可感的变更点（公网安全口径），内部跳号一句说明
+2. **合规与身份** —— 发布树 `git grep` 内网地址 / 内部远端别名 / 组件名零命中；公开提交与 tag 用 noreply 身份（规则 11）
+3. **快照与 tag** —— `git switch public` → `git read-tree -u --reset master` → 单提交 `release: <name>`（正文带本版说明）→ annotated tag 同名（信息带本版说明）→ 切回 master
+4. **推送** —— `git push public` 与 `git push public-gitee`（refspec 已锁 public → GitHub main / Gitee master）；tag 逐一 `git push <remote> refs/tags/<tag>`
+5. **成对同步** —— ht32-code 根 `skills-release.json`：latest / released_at / notes 重写（与 CHANGELOG 同口径），提交并推内网远端（别名不入公开文档）
+6. **复验与留痕** —— 两端 `ls-remote` refs 一致；`git diff public master` 无差异；README / AGENTS.md / VERSION blob 哈希一致；log.md 本地留痕
 
 ## log.md 格式
 

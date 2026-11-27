@@ -1,4 +1,5 @@
 import json
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,7 +7,7 @@ from unittest.mock import patch
 
 from ht32_runtime.environment import (_decode_console_bytes, _registry_serial_descriptions,
                                      _serial_port_descriptions, check_environment, dfp_requirement_status,
-                                     enumerate_cmsis_dap, enumerate_serial_port_details,
+                                     enumerate_cmsis_dap, enumerate_jlink_probes, enumerate_serial_port_details,
                                      keil_jlink_dll, parse_dfp_pack, read_dfp_requirement)
 
 
@@ -190,6 +191,53 @@ class EnvironmentTest(unittest.TestCase):
         self.assertFalse(cmsis["available"])
         self.assertEqual(cmsis["items"], [])
         self.assertEqual(cmsis["suspected"], ["FriendlyName=Acme DAP Adapter"])
+
+
+class JLinkProbesTest(unittest.TestCase):
+    """探针枚举必须走 -CommanderScript(ShowEmuList)：V756d 不认识 -USBList
+    （真机实测 Unknown command line option -USBList、退出码 1，jlink_probes 恒空）。"""
+
+    def _fake_run(self, stdout="", returncode=0):
+        recorded = {}
+
+        def run(argv, **kwargs):
+            recorded["argv"] = list(argv)
+            script = Path(argv[argv.index("-CommanderScript") + 1])
+            recorded["script"] = script
+            recorded["content"] = script.read_text(encoding="ascii")
+            return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr="")
+
+        return recorded, run
+
+    def test_uses_commander_script_showemulist_and_cleans_up(self):
+        recorded, run = self._fake_run(stdout="S/N: 50120677\n")
+        with patch("ht32_runtime.environment.subprocess.run", side_effect=run):
+            probes = enumerate_jlink_probes("C:/SEGGER/JLink.exe")
+        self.assertEqual(probes, ["50120677"])
+        self.assertIn("-CommanderScript", recorded["argv"])
+        self.assertNotIn("-USBList", recorded["argv"])
+        self.assertEqual(recorded["content"], "ShowEmuList\nexit\n")
+        self.assertFalse(recorded["script"].exists())
+
+    def test_parses_banner_list_and_banner_lines_and_dedupes(self):
+        stdout = "DLL version V7.56d\nS/N: 50120677\nUSB[0]: S/N 50120677\nSerial number: 999888\n"
+        recorded, run = self._fake_run(stdout=stdout)
+        with patch("ht32_runtime.environment.subprocess.run", side_effect=run):
+            probes = enumerate_jlink_probes("JLink.exe")
+        self.assertEqual(probes, ["50120677", "999888"])
+
+    def test_unparseable_or_failed_output_returns_empty_list(self):
+        recorded, run = self._fake_run(stdout="Script processing completed.\n", returncode=1)
+        with patch("ht32_runtime.environment.subprocess.run", side_effect=run):
+            self.assertEqual(enumerate_jlink_probes("JLink.exe"), [])
+
+    def test_missing_tool_or_run_failure_returns_empty_list(self):
+        self.assertEqual(enumerate_jlink_probes(None), [])
+        with patch("ht32_runtime.environment.subprocess.run", side_effect=OSError("blocked")):
+            self.assertEqual(enumerate_jlink_probes("JLink.exe"), [])
+        with patch("ht32_runtime.environment.subprocess.run",
+                   side_effect=subprocess.TimeoutExpired(cmd="JLink.exe", timeout=1)):
+            self.assertEqual(enumerate_jlink_probes("JLink.exe"), [])
 
 
 class KeilJLinkDllTest(unittest.TestCase):

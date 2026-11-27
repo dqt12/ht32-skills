@@ -8,6 +8,7 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
+from ..environment import parse_jlink_probe_serials
 from ..models import OperationResult
 from ..paths import LOG_UNAVAILABLE, writable_dir
 from ..process import ToolExecutionError, start_process
@@ -87,8 +88,12 @@ class JLinkBackend:
         tool = self._tool(ctx, "jlink_exe", "probes")
         if not isinstance(tool, str):
             return tool
-        result = self._run(ctx, "probes", [tool, "-USBList"])
-        probes = re.findall(r"(?:S/N|Serial number)\s*:\s*(\d+)", result.observations.pop("stdout", ""), re.I)
+        # -USBList 不被 V756d 等 Commander 版本支持（Unknown command line option）；
+        # 与 environment.enumerate_jlink_probes 同口径：ShowEmuList 经 -CommanderScript
+        result = self._commander(ctx, "probes", ["ShowEmuList", "exit"])
+        if "stdout" not in result.observations:
+            return result
+        probes = parse_jlink_probe_serials(result.observations.pop("stdout"))
         if ctx.debugger.probe_serial:
             probes = [serial for serial in probes if serial == ctx.debugger.probe_serial]
         result.observations["probes"] = probes

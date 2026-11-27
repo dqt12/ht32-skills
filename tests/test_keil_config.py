@@ -171,6 +171,21 @@ class KeilConfigureBackendTest(unittest.TestCase):
         self.assertEqual(result.status, "warn")
         self.assertIn("JL2CM3.dll", " ".join(result.warnings))
 
+    def test_configure_warns_when_jlink_settings_ini_says_arm7(self):
+        """JLinkSettings.ini 的 [FLASH] Device 被 Keil 写成 ARM7 时要告警并给修正指引。"""
+        (self.root / "JLinkSettings.ini").write_text('[FLASH]\r\nDevice="ARM7"\r\n', encoding="utf-8")
+        result = KeilBackend(None).configure(self.ctx(), debugger="jlink")
+        self.assertEqual(result.status, "warn")
+        joined = " ".join(result.warnings)
+        self.assertIn("JLinkSettings.ini", joined)
+        self.assertIn("Cortex-M0+", joined)
+
+        dry = KeilBackend(None).configure(self.ctx(), debugger="jlink", dry_run=True)
+        self.assertFalse(any("ARM7" in item for item in dry.warnings))
+
+        (self.root / "JLinkSettings.ini").write_text('[FLASH]\r\nDevice="Cortex-M0+"\r\n', encoding="utf-8")
+        self.assertFalse(any("ARM7" in item for item in KeilBackend(None).configure(self.ctx(), debugger="jlink").warnings))
+
     def test_configure_blocks_without_uvoptx(self):
         (self.root / "demo.uvoptx").unlink()
         result = KeilBackend(None).configure(self.ctx(), debugger="jlink")

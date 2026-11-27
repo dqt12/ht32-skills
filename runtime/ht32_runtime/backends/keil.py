@@ -334,6 +334,8 @@ class KeilBackend:
         else:
             result.warnings.append("未配置 tools.uv4_exe，无法校验 Keil 里是否装了该调试器驱动；工程文件已按所选驱动写好")
         if report.get("debugger") == "jlink" and not report.get("dry_run"):
+            if ini_issue := keil_config.jlink_settings_ini_issue(ctx.uvprojx):
+                result.warnings.append(ini_issue)
             dll = keil_jlink_dll(ctx.tools.get("uv4_exe"), ctx.tools.get("jlink_exe"))
             if dll.get("status") == "outdated":
                 result.warnings.append(

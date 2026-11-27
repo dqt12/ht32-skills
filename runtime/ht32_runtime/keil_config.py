@@ -288,3 +288,27 @@ def available(uv4_exe: str | Path | None) -> dict[str, object]:
         report[name] = {"label": driver.label, "pmon": driver.pmon,
                         "installed": not missing, "missing": missing}
     return report
+
+
+def jlink_settings_ini_issue(uvprojx: Path) -> str | None:
+    """检查 JLinkSettings.ini 是否被 Keil 写坏了 [FLASH] Device（HT32 器件被写成 ARM7）。
+
+    实测：Keil 的 JL2CM3.dll 生成 JLinkSettings.ini 时把 HT32F50452 写成
+    Device="ARM7"，J-Link 首次烧录即报 ARM7 is not supported via SWD /
+    Target DLL has been cancelled；手改成内核名（如 Cortex-M0+）后立即通过。
+    返回告警文案；无文件或未见 ARM7 时返回 None。
+    """
+    ini = uvprojx.parent / "JLinkSettings.ini"
+    if not ini.is_file():
+        return None
+    try:
+        text = ini.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    if not re.search(r'Device\s*=\s*"?ARM7"?', text, re.I):
+        return None
+    return (f"{ini.name} 的 [FLASH] Device 被写成 \"ARM7\"（Keil 的 JL2CM3.dll 给 HT32 "
+            "器件生成的错误值，首次烧录会报 ARM7 is not supported via SWD / "
+            "Target DLL has been cancelled）：请把该文件的 Device 改为内核名"
+            "（M0+ 系列写 Cortex-M0+，M3 写 Cortex-M3，M4 写 Cortex-M4）后重试；"
+            f"文件位于 {ini}")

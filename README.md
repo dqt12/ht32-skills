@@ -145,6 +145,7 @@ ht32-skills/
 | 想看什么 | 去哪 |
 | --- | --- |
 | 维护约定、目录结构、设计说明、验证命令 | [AGENTS.md](AGENTS.md) |
+| 每个版本更新了什么 | [CHANGELOG.md](CHANGELOG.md) |
 | 主入口路由与后端决策 | `skills/ht32/SKILL.md` |
 | 单条流程细节 | `skills/ht32/workflows/*.md` |
 | MCP 工具速查 / 代码风格 / 时钟功耗 / Git 口径 | `skills/ht32/references/` |

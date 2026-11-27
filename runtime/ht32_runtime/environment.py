@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 from pathlib import Path
 
 from .process import console_encoding
@@ -438,16 +439,41 @@ def enumerate_serial_port_details() -> list[dict[str, str]]:
     return [{"port": port, "name": descriptions.get(port, port)} for port in sorted(enumerate_serial_ports())]
 
 
+def parse_jlink_probe_serials(text: str) -> list[str]:
+    """从 J-Link Commander 输出解析探针序列号（S/N 行带不带冒号都认），保序去重。"""
+    return list(dict.fromkeys(re.findall(r"(?:S/N|Serial number)\s*:?\s*(\d+)", text, re.I)))
+
+
 def enumerate_jlink_probes(jlink_exe: str | None) -> list[str]:
+    """经 J-Link Commander 的 -CommanderScript 执行 ShowEmuList 枚举 USB 探针序列号。
+
+    不用 `-USBList`：文档建议的 V756d 不认识该参数（Unknown command line option
+    -USBList，退出码 1），探针永远枚举不到（env check 的 jlink_probes 恒空）。
+    S/N 行同时来自 ShowEmuList 的枚举结果与会话 banner 的已连探针信息；
+    无探针、输出不可解析或工具执行失败都返回空列表，不误报也不抛错。
+    """
     if not jlink_exe:
         return []
     try:
-        completed = subprocess.run([jlink_exe, "-USBList"], capture_output=True, text=True,
+        with tempfile.NamedTemporaryFile("w", suffix=".jlink", delete=False,
+                                         encoding="ascii", newline="\n") as created:
+            created.write("ShowEmuList\nexit\n")
+            script_path = Path(created.name)
+    except OSError:
+        return []
+    try:
+        completed = subprocess.run([jlink_exe, "-CommanderScript", str(script_path)],
+                                   capture_output=True, text=True,
                                    encoding=console_encoding(), errors="replace",
                                    timeout=10, shell=False)
     except (OSError, subprocess.TimeoutExpired):
         return []
-    return re.findall(r"(?:S/N|Serial number)\s*:\s*(\d+)", completed.stdout, re.I)
+    finally:
+        try:
+            script_path.unlink()
+        except OSError:
+            pass
+    return parse_jlink_probe_serials(completed.stdout)
 
 
 def find_clang_format() -> dict[str, object]:
