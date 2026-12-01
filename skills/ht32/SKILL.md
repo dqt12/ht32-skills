@@ -1,12 +1,13 @@
 ---
 name: ht32
-version: 1.1.9
+version: 1.2.0
 description: >-
   HT32 单一主入口：芯片选型咨询、从零新建工程、已有工程续开发（写码/改码/修 bug）、
-  同系列型号迁移（如 HT32F50230 → HT32F50241）、环境检测、HT32_PROJECT.md 生成与更新、
+  同系列型号迁移（如 HT32F50230 → HT32F50241）、工程固件库整体更新（换库/升级 library 与 utilities）、
+  环境检测、HT32_PROJECT.md 生成与更新、
   AGENTS.md 引导维护、构建、烧录、在线调试、串口观测与 printf/retarget、工程 Git 初始化与提交。
   当用户提到 HT32 选型、建工程、写代码、编译、烧录、下载固件、调试、串口打印、
-  printf、看串口日志、换型号/迁移型号、环境检查、HardFault、死机、跑飞、复位环路、外设不工作、
+  printf、看串口日志、换型号/迁移型号、更新固件库/换库/升级库、环境检查、HardFault、死机、跑飞、复位环路、外设不工作、
   时钟树、低功耗、唤醒源、电流偏大、Git 初始化或 HT32_PROJECT.md / AGENTS.md 时自动触发。
   内部工作流由本 Skill 自动路由，用户无需选择子 Skill。
 argument-hint: "<需求描述或意图> [--project <工程路径>]"
@@ -35,6 +36,7 @@ runtime（`_ht32-runtime/ht32.py`，与本 Skill 目录同级）。**本文件�
 | 从零新建工程、初始化项目 | `workflows/project-create.md` |
 | 已有工程加功能、写码/改码、修 bug、续开发 | `workflows/dev-assist.md` |
 | 换型号、同系列型号迁移 | `workflows/migrate.md` |
+| 更新固件库、换库、升级 library/utilities | `workflows/fwlib-update.md` |
 | 环境检测、安装验证、更新检查 | `workflows/env-check.md` |
 | 生成 / 更新 HT32_PROJECT.md、维护 AGENTS.md 引导 | `workflows/project-context.md` |
 | 只构建、编译 | `workflows/workflow.md`（`--steps build`） |
@@ -125,6 +127,9 @@ python "<global-skill-root>\_ht32-runtime\ht32.py" workflow run --project "<proj
 ## 安全边界
 
 - 覆盖用户已有目录/文件、烧录、Mass Erase / 改 Option Byte 等副作用操作，必须先向用户确认
+- **库更新整套替换**：`library/`、`utilities/`（+M4 `middlewares/`）与配置文件一起更新，
+  不允许只更新一部分；更新前先列出具体目录/文件并询问用户是否改过；新版文件是唯一底稿，
+  **禁止把新旧文件合并**；旧有新无的配置项不插入，交用户逐项裁决。细则见 `workflows/fwlib-update.md`
 - **Git 只做本地版本控制**：工程无仓库时**先问用户**是否启用；同意后 `git init` + 一次初始提交；
   **已有自身仓库且创建前有未提交改动时，先问是否提交后再开始，拒绝则停止创建**；
   交付提交也要先确认，后续功能提交由 dev-assist 自动完成（只提交本轮改动）；

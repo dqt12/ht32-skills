@@ -90,6 +90,12 @@ class CliTest(unittest.TestCase):
         self.assertEqual((code, payload["status"]), (2, "blocked"))
         self.assertIn("HTTPS", payload["error"]["message"])
 
+    def test_fwlib_apply_requires_yes(self):
+        """库更新是整套替换：apply 不给 --yes 必须 blocked，且不读 plan。"""
+        code, payload = self.run_cli("fwlib", "apply", "--project", self.root, "--plan", "missing.json")
+        self.assertEqual((code, payload["status"]), (2, "blocked"))
+        self.assertIn("--yes", payload["error"]["message"])
+
     def test_version_reports_skill_version_without_project(self):
         """追溯入口：version 不需要工程上下文，读仓库/安装包 VERSION 文件。"""
         code, result = self.run_cli("version")

@@ -5,7 +5,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 MAIN_SKILL = "ht32"
-WORKFLOWS = {"project-context", "debug", "dev-assist", "env-check", "flash", "jlink", "keil", "migrate", "project-create", "select", "uart-print", "workflow", "troubleshoot"}
+WORKFLOWS = {"project-context", "debug", "dev-assist", "env-check", "flash", "fwlib-update", "jlink", "keil", "migrate", "project-create", "select", "uart-print", "workflow", "troubleshoot"}
 LEGACY_ALT = r"agents-doc|debug|dev-assist|env-check|flash|jlink|keil|project-create|select|workflow"
 # 与 wiki 知识页重名（ht32-jlink 等）的裸名引用合法；只禁止旧 Skill 的使用方式
 BANNED_BARE = r"ht32-(?:agents-doc|debug|dev-assist|env-check|keil|project-create|select|workflow)\b"
@@ -153,6 +153,27 @@ class SkillContractsTest(unittest.TestCase):
         for phrase in ("volatile` 只保证可见性", "保存并恢复进入临界区前的 PRIMASK", "单字节标志", "复合状态", "上层中断适配器"):
             with self.subTest(phrase=phrase):
                 self.assertIn(phrase, code_style)
+
+    def test_fwlib_update_is_whole_set_and_never_merges_files(self):
+        """库更新：整套替换、更新前询问用户是否改过、新版文件唯一底稿、禁止新旧合并。"""
+        fwlib = self.docs["fwlib-update"]
+        for phrase in ("整套更新", "library/", "utilities/", "你有没有改过", "具体目录与文件",
+                       "fwlib plan", "fwlib apply", "禁止", "新旧文件合并",
+                       "旧有新无", "逐项裁决", "备份"):
+            with self.subTest(phrase=phrase):
+                self.assertIn(phrase, fwlib)
+        self.assertIn("system_*.c", fwlib)
+        self.assertIn("#define", fwlib)
+        self.assertIn("_WDWORD", fwlib)
+        self.assertIn("fwlib", self.main)
+        # CLI 契约：命令组真的注册，且 apply 要求 --yes
+        from ht32_runtime.cli import build_parser
+        args = build_parser().parse_args(
+            ["fwlib", "plan", "--project", ".", "--new-bundle", "./bundle"])
+        self.assertEqual((args.group, args.action), ("fwlib", "plan"))
+        apply_args = build_parser().parse_args(
+            ["fwlib", "apply", "--project", ".", "--plan", "plan.json", "--yes"])
+        self.assertTrue(apply_args.yes)
 
     def test_main_entry_routes_all_intents(self):
         # jlink.md is routed only as an experimental path; Keil remains default.

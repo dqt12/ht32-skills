@@ -36,6 +36,7 @@
 | 找官方例程照抄结构 | `find_example`（要原文再 `get_file`） |
 | 工程固件库版本旧于现行库 / 编译报"未定义 API" | `search_code_knowledge("固件库 版本 差异")` 查 `comparisons/fwlib-version-history.md`，再按 `raw/legacy/` 取证 |
 | 从零建工程 | `get_project_manifest` → `list_components`（**必做一次**，结果可为 0 个但须留评估结论）→ `export_project_bundle` |
+| 更新已有工程的固件库 | `export_project_bundle`（同 `config_id`、同 `project_name`，云端 zip）→ runtime `fetch --extract` → `fwlib plan` / `fwlib apply`（见 `workflows/fwlib-update.md`） |
 | 需要 BSP / 中间件 / 私有驱动包 | `list_components` → `get_component_info` → `search_component_code` / `read_component_file` |
 | 判断某组件能不能用 / 能不能与现有实现共存 | `get_component_info`（看 `provides` / `not_provides` / `composability` / `docs`，再 `read_component_file` 读文档） |
 | 写已有工程的组件相关代码 | 先读工程 `manifest/components-lock.json`，用锁定 `id` + `tag` 查组件源码 |

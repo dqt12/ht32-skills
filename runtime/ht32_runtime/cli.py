@@ -12,6 +12,7 @@ from .config import ConfigError, config_view, init_project_config, load_machine_
 from .context import project_context
 from .environment import check_environment, read_dfp_requirement
 from .fetch import run_fetch
+from .fwlib import run_apply as fwlib_run_apply, run_plan as fwlib_run_plan
 from .models import DebuggerConfig, OperationResult
 from .paths import RuntimePaths
 from .process import ToolExecutionError
@@ -78,6 +79,16 @@ def build_parser():
                        help="允许在证书校验失败时继续下载（仅在已提供 SHA256 时有意义）")
     fetch.add_argument("--extract", nargs="?", const="", metavar="DIR",
                        help="下载并通过校验后解压（省略 DIR 时解到 zip 同名目录）")
+
+    # 固件库整体更新：plan 只读产出清单，apply 整套替换（必须 --yes）
+    fwlib = groups.add_parser("fwlib", exit_on_error=False).add_subparsers(dest="action", required=True, parser_class=JsonArgumentParser)
+    fwlib_plan = _leaf(fwlib, "plan")
+    fwlib_plan.add_argument("--new-bundle", type=Path, required=True,
+                            help="code MCP 导出的新库工程目录（同 config_id）")
+    fwlib_apply = _leaf(fwlib, "apply")
+    fwlib_apply.add_argument("--plan", type=Path, required=True, help="fwlib plan 产出的计划文件")
+    fwlib_apply.add_argument("--decisions", type=Path, help="待裁决项的逐项决定 JSON")
+    fwlib_apply.add_argument("--yes", action="store_true", help="确认整套替换 library/utilities 与配置文件")
 
     env = groups.add_parser("env", exit_on_error=False).add_subparsers(dest="action", required=True, parser_class=JsonArgumentParser)
     _leaf(env, "check", overrides=True, project_required=False)
@@ -192,6 +203,13 @@ def _execute(args):
                 extract_to = args.out.with_name(stem)
         return run_fetch(args.url, args.out, sha256=args.sha256, size=args.size,
                          allow_unverified=args.allow_unverified, extract_to=extract_to)
+
+    if args.group == "fwlib":
+        if args.action == "plan":
+            return fwlib_run_plan(args.project, args.new_bundle)
+        if not args.yes:
+            raise ConfigError("fwlib apply 需要 --yes（将整套替换 library/utilities 与配置文件）")
+        return fwlib_run_apply(args.project, args.plan, args.decisions)
 
     if args.group == "config":
         if args.action == "init":

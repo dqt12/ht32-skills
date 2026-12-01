@@ -6,7 +6,7 @@
 
 ## 这是什么
 
-一个宿主 Skill（`ht32`）+ **13 个**内部工作流 + 一份共享 runtime，让 Agent 用一条入口走完 HT32 全流程开发（选型 → 建工程 → 写码 → 编译 → 烧录 → 调试）。
+一个宿主 Skill（`ht32`）+ **14 个**内部工作流 + 一份共享 runtime，让 Agent 用一条入口走完 HT32 全流程开发（选型 → 建工程 → 写码 → 编译 → 烧录 → 调试 → 库更新）。
 
 - 宿主入口：`skills/ht32/SKILL.md`——唯一带 frontmatter 的 Skill（frontmatter 含 `version`）
 - 内部工作流：`skills/ht32/workflows/*.md`——无 frontmatter，宿主不识别为独立 Skill
@@ -53,7 +53,7 @@
 
 - **为什么要 runtime**：确定性（参数校验固化成子命令）、统一契约（一套 JSON + 退出码）、统一配置解析（单次覆盖 > 项目 > 机器 > 默认，覆盖不写回）、统一数据边界（全局目录；不可写时降级）、可测（纯标准库 + mock）
 - **为什么独立目录**：主入口与多个工作流共享，只需一份；安装成 skills 同级的 `_ht32-runtime/`
-- **8 组命令定位**：`config` 配置 / `env` 检测 / `keil`·`jlink` 执行 / `serial` 观测 / `workflow` 闭环 / `fetch` 下载 / `version` 追溯；参数细节以 `--help` 为准
+- **9 组命令定位**：`config` 配置 / `env` 检测 / `keil`·`jlink` 执行 / `serial` 观测 / `workflow` 闭环 / `fetch` 下载 / `fwlib` 库更新 / `version` 追溯；参数细节以 `--help` 为准
 - **易踩点**：`fetch` 只走 HTTPS + 证书校验，证书链不可信时用 `--sha256` 退化为按哈希校验，**不跳过校验**；日志 / 状态 / 缓存写 `%USERPROFILE%/.ht32-skills`，宿主沙箱拦截时降级并告警，可用 `HT32_SKILLS_HOME` 重定向
 
 ## 目录结构
@@ -64,8 +64,8 @@ ht32-skills/
 ├── log.md                      ← 操作日志（本地文件，不入库）
 ├── skills/ht32/
 │   ├── SKILL.md                ← 唯一入口：意图路由 + 后端决策 + 安全边界
-│   ├── workflows/              ← 13 个内部工作流（无 frontmatter）
-│   │   ├── select.md  project-create.md  dev-assist.md  migrate.md
+│   ├── workflows/              ← 14 个内部工作流（无 frontmatter）
+│   │   ├── select.md  project-create.md  dev-assist.md  migrate.md  fwlib-update.md
 │   │   ├── env-check.md  project-context.md
 │   │   ├── flash.md  debug.md  workflow.md
 │   │   ├── keil.md  jlink.md  uart-print.md  troubleshoot.md
@@ -101,6 +101,7 @@ ht32-skills/
 16. **VERSION 只写 3 行** —— 首行版本号 / `Date:` / `Skill: ht32`；每行单行、≤100 字符。禁止变更说明、多版本并列、run-on 长句。变更史只进 `log.md` 与 commit；对外版本说明只进 `CHANGELOG.md`（发版时更新，见核心操作 5）；新增字段先改本条
 17. **Git 集成口径唯一** —— 只写在 `references/git.md`，workflows 只引用。仅限本地 `init` / `add` / `commit`：禁止 push、改 remote、重写历史、代设身份；已有仓库创建前有未提交改动须先确认；父仓库内的工程不初始化、不自动提交
 18. **README 与 AGENTS.md 分工** —— README 是对外门面 + **Agent 安装手册**：必须保留可执行的完整安装链（获取仓库 → 安装 Skill 与 runtime → 配置两个 MCP → 验证），不得为精简删步骤或改成"详见某文件"；设计论证、参数细节、工具清单放本文与 `references/`
+19. **库更新整套替换** —— `library/`、`utilities/`（+M4 `middlewares/`）与六类配置文件必须整套更新，不允许部分更新；更新前先列具体目录/文件并询问用户是否改过；新版文件是唯一底稿，配置项按 `#define` / `EQU` / `_WDWORD` 迁移，**禁止新旧文件合并**；旧有新无不插入、逐项裁决。细则见 `workflows/fwlib-update.md`
 
 ## 会话开始流程（Orient）— 必须执行
 
@@ -160,7 +161,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File scripts/validate_template.ps
 1. **CHANGELOG.md 加节** —— 新公网版本一节：日期 + 对用户可感的变更点（公网安全口径），内部跳号一句说明
 2. **合规与身份** —— 发布树 `git grep` 内网地址 / 内部远端别名 / 组件名零命中；公开提交与 tag 用 noreply 身份（规则 11）
 3. **快照与 tag** —— `git switch public` → `git read-tree -u --reset master` → 单提交 `release: <name>`（正文带本版说明）→ annotated tag 同名（信息带本版说明）→ 切回 master
-4. **推送** —— `git push public` 与 `git push public-gitee`（refspec 已锁 public → GitHub main / Gitee master）；tag 逐一 `git push <remote> refs/tags/<tag>`
+4. **推送** —— `git push public` 与 `git push public-gitee`（refspec 已锁 public → GitHub main / Gitee main）；tag 逐一 `git push <remote> refs/tags/<tag>`
 5. **成对同步** —— ht32-code 根 `skills-release.json`：latest / released_at / notes 重写（与 CHANGELOG 同口径），提交并推内网远端（别名不入公开文档）
 6. **复验与留痕** —— 两端 `ls-remote` refs 一致；`git diff public master` 无差异；README / AGENTS.md / VERSION blob 哈希一致；log.md 本地留痕
 

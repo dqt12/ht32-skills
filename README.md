@@ -8,13 +8,13 @@
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#许可证)
 [![Host Skill](https://img.shields.io/badge/host--skill-ht32-blue.svg)](#这是什么)
-[![Internal Workflows](https://img.shields.io/badge/internal--workflows-13-green.svg)](#能力概览)
+[![Internal Workflows](https://img.shields.io/badge/internal--workflows-14-green.svg)](#能力概览)
 
 </div>
 
 ## 这是什么
 
-HT32 Skills 是 HT32 MCU 开发的 AI 编排层：一个宿主 Skill（`ht32`）、**13 个**内部工作流、一份共享 Python runtime。
+HT32 Skills 是 HT32 MCU 开发的 AI 编排层：一个宿主 Skill（`ht32`）、**14 个**内部工作流、一份共享 Python runtime。
 
 它不存储知识。规格参数、库 API 由两个远程 MCP 提供，本仓库只决定**什么时候问谁**、**怎么把本地工具链串起来**：
 
@@ -31,6 +31,7 @@ HT32 Skills 是 HT32 MCU 开发的 AI 编排层：一个宿主 Skill（`ht32`）
 - **新建工程**：取模板 → 导出可编译工程 → 生成 `HT32_PROJECT.md` → 基线编译 0 Error 0 Warning
 - **续开发**：基于真实库知识与例程写码，不编造 API
 - **型号迁移**：同系列换型号，库包一致性判定，跨系列直接阻断
+- **固件库更新**：整体替换 `library/` 与 `utilities/`，按配置项把用户设置迁到新版文件，不合并新旧文件
 - **构建 / 烧录 / 调试**：Keil UV4（AC5）一条路径，统一 JSON 结果与退出码
 - **串口观测**：端口枚举、限时采集、采集期定时发送、烧录前先开串口抓启动日志
 - **故障定位**：HardFault、复位环路、外设不工作的分阶段排查
@@ -71,7 +72,7 @@ git clone https://github.com/dqt12/ht32-skills.git
 ├── ht32/
 │   ├── SKILL.md        # 唯一入口（frontmatter 含 version）
 │   ├── VERSION         # 必须一起复制，version / env check 从它读取
-│   ├── workflows/      # 13 个内部工作流
+│   ├── workflows/      # 14 个内部工作流
 │   ├── references/     # MCP 工具速查 / 代码风格 / 时钟功耗 / Git 口径
 │   ├── assets/         # clang-format 排版配置
 │   ├── scripts/        # 环境检测脚本
@@ -106,7 +107,7 @@ git clone https://github.com/dqt12/ht32-skills.git
 
 ## 命令速查
 
-Runtime 提供 8 组命令：`config` · `env` · `keil` · `jlink` · `serial` · `workflow` · `fetch` · `version`。
+Runtime 提供 9 组命令：`config` · `env` · `keil` · `jlink` · `serial` · `workflow` · `fetch` · `fwlib` · `version`。
 
 | 命令组 | 做什么 |
 | --- | --- |
@@ -117,6 +118,7 @@ Runtime 提供 8 组命令：`config` · `env` · `keil` · `jlink` · `serial` 
 | `serial` | 端口枚举、限时采集、定时发送、间隔统计 |
 | `workflow` | 串起 build / flash / debug，可选先开串口观测 |
 | `fetch` | 下载工程 zip（HTTPS + 大小 / SHA256 校验） |
+| `fwlib` | 固件库整体更新：生成变更清单 / 整套替换 library 与 utilities |
 | `version` | 打印 Skill 版本与来源文件 |
 
 ```powershell
