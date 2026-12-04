@@ -279,11 +279,23 @@ def _unresolved(uid: str, kind: str, path: str, item: str,
         "id": uid,
         "kind": kind,
         "file": path,
+        # 过渡期兼容：早期 apply/refresh 读的是 item["path"]，两套键名并存避免旧 plan 崩
+        "path": path,
         "item": item,
         "old": None if old is None else {"value": old.value, "enabled": old.enabled},
         "new": None if new is None else {"value": new.value, "enabled": new.enabled},
         "options": options,
     }
+
+
+def _item_path(item: dict) -> str:
+    """取待裁决项/清单项的文件相对路径（规范键是 file，兼容旧 plan 的 path）。"""
+    path = item.get("file") or item.get("path")
+    if not path:
+        raise FwlibError(
+            f"plan 里的待裁决项缺少文件路径：{item.get('id')!r}；"
+            "plan 结构不完整（可能来自旧版本），请重新执行 fwlib plan")
+    return str(path)
 
 
 def _merge_text(old_text: str, new_text: str, kind: str, path: str,
@@ -392,6 +404,27 @@ def _fingerprint(project_root: Path, config_paths: list[str]) -> dict[str, str |
 
 # --------------------------------------------------------------------------- plan
 
+_PROJECT_FILE_PATTERNS = ("*.uvprojx", "*.uvoptx", "**/it.c", "**/*_it.c")
+
+
+def _project_files(project_root: Path) -> dict[str, Path]:
+    """工程里「只报告、不替换」的工程文件（uvprojx / uvoptx / it.c）。"""
+    found: dict[str, Path] = {}
+    for pattern in _PROJECT_FILE_PATTERNS:
+        for file in project_root.rglob(pattern):
+            if file.is_file():
+                found[file.relative_to(project_root).as_posix()] = file
+    return found
+
+
+def _text_diff(old: str, new: str) -> dict:
+    import difflib
+    diff = list(difflib.unified_diff(old.splitlines(), new.splitlines(), lineterm="", n=0))
+    changed = [line[:200] for line in diff
+               if line.startswith(("+", "-")) and not line.startswith(("+++", "---"))]
+    return {"changed_lines": len(changed), "sample": changed[:20]}
+
+
 def build_plan(project_root: Path | str, new_bundle: Path | str) -> dict:
     project_root = Path(project_root).resolve()
     new_root = Path(new_bundle).resolve()
@@ -487,6 +520,27 @@ def build_plan(project_root: Path | str, new_bundle: Path | str) -> dict:
         warnings.append("新版新增配置文件未自动加入（工程文件不改）：" + ", ".join(new_configs))
     warnings.append("仅迁移配置项；配置文件中的非配置内容以新版为准（禁止新旧文件合并）")
 
+    project_files_diff: list[dict] = []
+    for relative, path in sorted(_project_files(project_root).items()):
+        counterpart = new_root / relative
+        row: dict[str, object] = {"path": relative, "in_bundle": counterpart.is_file()}
+        if not counterpart.is_file():
+            row["status"] = "only_in_project"
+        else:
+            try:
+                old_text = path.read_text(encoding="utf-8", errors="replace")
+                new_text = counterpart.read_text(encoding="utf-8", errors="replace")
+            except OSError as error:
+                row["status"] = "unreadable"
+                row["error"] = str(error)
+            else:
+                row["status"] = "identical" if old_text == new_text else "differs"
+                if row["status"] == "differs":
+                    row.update(_text_diff(old_text, new_text))
+        project_files_diff.append(row)
+    if any(row["status"] == "differs" for row in project_files_diff):
+        warnings.append("uvprojx/uvoptx/it.c 与导出包有差异：只报告、不修改（详见 project_files_diff）")
+
     plan = {
         "schema_version": 1,
         "project_root": str(project_root),
@@ -498,6 +552,7 @@ def build_plan(project_root: Path | str, new_bundle: Path | str) -> dict:
         "config_files": config_files,
         "non_header_modified": non_header_modified,
         "extra_files": extra_files,
+        "project_files_diff": project_files_diff,
         "unresolved": unresolved,
         "warnings": warnings,
         "fingerprint": _fingerprint(project_root, [info["path"] for info in config_files]),
@@ -591,7 +646,7 @@ def _refresh_manifest(project_root: Path, new_root: Path, plan: dict,
     for item in plan.get("extra_files", []):
         if decisions.get(item["id"]) != "keep":
             continue
-        path = item["path"]
+        path = _item_path(item)
         actual = project_root / path
         if actual.is_file():
             final[path] = {"path": path, "bytes": actual.stat().st_size,
@@ -679,14 +734,33 @@ def apply_plan(project_root: Path | str, plan_path: Path | str,
             f"备份目录不可写（{paths.global_root / 'backups'}）："
             "库更新必须先备份，请用 HT32_SKILLS_HOME 指向可写目录后重试")
 
-    staging = Path(tempfile.mkdtemp(prefix="ht32-fwlib-"))
+    # staging 放全局数据目录（与 backups 同源、已属可写区）：系统临时目录里的
+    # tempfile.mkdtemp 建成 0700，在带文件沙箱的 Windows 宿主上随后自己都写不进（反馈 21）。
+    staging_root = writable_dir(paths.global_root / "staging")
+    if staging_root is None:
+        raise FwlibError(
+            f"staging 目录不可写（{paths.global_root / 'staging'}）："
+            "请用 HT32_SKILLS_HOME 指向可写目录后重试")
     try:
-        for dirname in ("library", "utilities", "licenses", "middlewares"):
-            source = new_root / dirname
-            if source.is_dir():
-                shutil.copytree(source, staging / dirname)
-        if (new_root / "README.md").is_file():
-            shutil.copy2(new_root / "README.md", staging / "README.md")
+        staging = Path(tempfile.mkdtemp(prefix="ht32-fwlib-", dir=staging_root))
+        # 0700 在受限令牌下会被判定为不可写；显式放宽到 0777（仅临时目录，用完即删）
+        staging.chmod(0o777)
+    except OSError as error:
+        raise FwlibError(
+            f"无法创建 staging 目录（{staging_root}）：{error}；"
+            "若宿主文件沙箱拦截，请用 HT32_SKILLS_HOME 指向可写目录后重试") from error
+    try:
+        try:
+            for dirname in ("library", "utilities", "licenses", "middlewares"):
+                source = new_root / dirname
+                if source.is_dir():
+                    shutil.copytree(source, staging / dirname)
+            if (new_root / "README.md").is_file():
+                shutil.copy2(new_root / "README.md", staging / "README.md")
+        except OSError as error:
+            raise FwlibError(
+                f"staging 写入失败（{staging}）：{error}；"
+                "若宿主文件沙箱拦截临时目录，请用 HT32_SKILLS_HOME 指向可写目录后重试") from error
 
         for info in plan["config_files"]:
             path = info["path"]
@@ -711,10 +785,12 @@ def apply_plan(project_root: Path | str, plan_path: Path | str,
 
         for item in plan.get("non_header_modified", []):
             if decisions.get(item["id"]) == "keep":
-                shutil.copy2(project_root / item["path"], staging / item["path"])
+                path = _item_path(item)
+                shutil.copy2(project_root / path, staging / path)
         for item in plan.get("extra_files", []):
             if decisions.get(item["id"]) == "keep":
-                shutil.copy2(project_root / item["path"], staging / item["path"])
+                path = _item_path(item)
+                shutil.copy2(project_root / path, staging / path)
 
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
         safe_from = re.sub(r"[^A-Za-z0-9_.-]+", "_", plan["old"]["package"])
@@ -758,6 +834,210 @@ def apply_plan(project_root: Path | str, plan_path: Path | str,
         "decisions": decisions,
         "warnings": plan.get("warnings") or [],
     }
+
+
+# ------------------------------------------------------------------- precheck
+
+_DEVICE_REV_RE = re.compile(r"@version\s*\$Rev::\s*(\d+)\s*\$")
+_DEVICE_DATE_RE = re.compile(r"@date\s*\$Date::\s*([0-9][0-9-]*)")
+_USE_MACRO_RE = re.compile(r"\bUSE_HT32F[0-9A-Z_]+")
+_ALIAS_PAIR_RE = re.compile(
+    r"#ifdef\s+(USE_HT32F[0-9A-Z_]+)\s*\r?\n\s*#define\s+(USE_HT32F[0-9A-Z_]+)")
+_CLOCK_MARKS = ("HSE_ENABLE", "PLL_CLK_SRC", "HCLK_SRC")
+
+
+def _tree_signature(root: Path, dirname: str) -> dict[str, str]:
+    base = root / dirname
+    files: dict[str, str] = {}
+    if not base.is_dir():
+        return files
+    for file in base.rglob("*"):
+        if file.is_file():
+            files[file.relative_to(root).as_posix()] = _sha(file) or ""
+    return files
+
+
+def _compare_dir(project_root: Path, reference_root: Path, dirname: str) -> dict:
+    old = _tree_signature(project_root, dirname)
+    new = _tree_signature(reference_root, dirname)
+    only_project = sorted(set(old) - set(new))
+    only_reference = sorted(set(new) - set(old))
+    changed = sorted(path for path in set(old) & set(new) if old[path] != new[path])
+    return {
+        "project_files": len(old), "reference_files": len(new),
+        "only_in_project": only_project[:5], "only_in_reference": only_reference[:5],
+        "changed": changed[:5],
+        "only_in_project_count": len(only_project),
+        "only_in_reference_count": len(only_reference),
+        "changed_count": len(changed),
+        "match": bool(new) and not only_project and not only_reference and not changed,
+    }
+
+
+def _device_revisions(root: Path) -> dict[str, dict[str, str]]:
+    """library/ 下器件头文件的 Rev/Date（官方包用 `$Rev:: nnnn $` 标版本）。"""
+    revisions: dict[str, dict[str, str]] = {}
+    base = root / "library"
+    if not base.is_dir():
+        return revisions
+    for file in base.rglob("ht32f*.h"):
+        try:
+            text = file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        rev, date = _DEVICE_REV_RE.search(text), _DEVICE_DATE_RE.search(text)
+        if rev:
+            revisions[file.relative_to(root).as_posix()] = {
+                "rev": rev.group(1), "date": date.group(1) if date else None}
+    return revisions
+
+
+def _macro_set(root: Path) -> set[str]:
+    macros: set[str] = set()
+    for file in root.rglob("*.h"):
+        try:
+            macros.update(_USE_MACRO_RE.findall(file.read_text(encoding="utf-8", errors="replace")))
+        except OSError:
+            continue
+    return macros
+
+
+def _alias_map(project_root: Path) -> dict[str, str]:
+    """ht32_config.h 的 `#ifdef A` → `#define B` 别名链（SK/板级宏 → 家族守卫宏）。"""
+    aliases: dict[str, str] = {}
+    for file in project_root.rglob("ht32_config.h"):
+        try:
+            text = file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        for source, target in _ALIAS_PAIR_RE.findall(text):
+            aliases[source] = target
+    return aliases
+
+
+def _resolve_chain(name: str, aliases: dict[str, str]) -> list[str]:
+    chain, seen = [name], {name}
+    while name in aliases and aliases[name] not in seen:
+        name = aliases[name]
+        chain.append(name)
+        seen.add(name)
+    return chain
+
+
+def precheck(project_root: Path | str, reference_root: Path | str, *,
+             chips: list[str] | None = None,
+             extra_drivers: list[str] | None = None) -> dict:
+    """多 IC 生成前的库版本一致性校验（反馈 19）。
+
+    校验：library 与 utilities 必须与同一份现行官方包整包一致（不允许只换一半）、
+    器件头 Rev 一致、要生成的芯片在官方包 USE_ 宏守卫里（先解析 ht32_config 别名链）、
+    EXTRA_DRIVERS 声明的文件确实存在；并报告 system_*.c 的时钟补丁模式分布。
+    只读，不写工程。
+    """
+    project_root = Path(project_root).resolve()
+    reference_root = Path(reference_root).resolve()
+    if not project_root.is_dir():
+        raise FwlibError(f"工程目录不存在: {project_root}")
+    if not reference_root.is_dir():
+        raise FwlibError(f"官方库参考目录不存在: {reference_root}")
+
+    issues: list[str] = []
+    warnings: list[str] = []
+    report: dict[str, object] = {"project_root": str(project_root),
+                                 "reference_root": str(reference_root)}
+    library = _compare_dir(project_root, reference_root, "library")
+    utilities = _compare_dir(project_root, reference_root, "utilities")
+    report["library"], report["utilities"] = library, utilities
+    if not library["project_files"]:
+        issues.append("工程内没有 library/：不是多 IC 生成出来的工程，先去 code MCP 导出官方工程底稿")
+    if not utilities["project_files"]:
+        issues.append("工程内没有 utilities/：同上")
+    if library["project_files"] and utilities["project_files"]:
+        if not (library["match"] and utilities["match"]):
+            if library["match"] != utilities["match"]:
+                issues.append(
+                    "library 与 utilities 版本不一致（只替换了其中一部分）："
+                    f"library 差异 {library['only_in_project_count'] + library['only_in_reference_count'] + library['changed_count']} 个文件、"
+                    f"utilities 差异 {utilities['only_in_project_count'] + utilities['only_in_reference_count'] + utilities['changed_count']} 个文件；"
+                    "必须 library 与 utilities 同版本、整套替换")
+            else:
+                issues.append(
+                    "library 与 utilities 都不是现行官方包整包（旧快照）："
+                    f"library 差异 {library['only_in_project_count'] + library['only_in_reference_count'] + library['changed_count']} 个文件、"
+                    f"utilities 差异 {utilities['only_in_project_count'] + utilities['only_in_reference_count'] + utilities['changed_count']} 个文件；"
+                    "旧 library 会缺芯片宏/寄存器字段，生成阶段就会构建失败")
+
+    project_revs = _device_revisions(project_root)
+    reference_revs = _device_revisions(reference_root)
+    stale = {path: info for path, info in project_revs.items()
+             if path in reference_revs and info.get("rev") != reference_revs[path].get("rev")}
+    report["device_headers"] = {"project_count": len(project_revs),
+                                "reference_count": len(reference_revs),
+                                "stale": stale}
+    if stale:
+        detail = "；".join(
+            f"{path} Rev {info['rev']}({info.get('date') or '?'}) → 现行 {reference_revs[path]['rev']}({reference_revs[path].get('date') or '?'})"
+            for path, info in list(stale.items())[:3])
+        issues.append(f"器件头版本旧于现行官方包：{detail}")
+
+    guards = _macro_set(reference_root / "library")
+    aliases = _alias_map(project_root)
+    project_macros = _macro_set(project_root)
+    chip_rows = []
+    for chip in chips or []:
+        name = str(chip).strip().upper()
+        candidates = sorted(macro for macro in project_macros if name in macro.upper())
+        resolved = sorted({item for macro in candidates for item in _resolve_chain(macro, aliases)})
+        supported = any(item in guards for item in resolved)
+        chip_rows.append({"chip": name, "macros": candidates, "resolved": resolved,
+                          "supported": supported})
+        if not supported:
+            issues.append(
+                f"{name} 不在现行官方包的 USE_ 宏守卫里（旧 library 只有部分家族）："
+                "生成前必须整套替换 library/utilities")
+    report["chips"] = chip_rows
+
+    driver_rows = []
+    for driver in extra_drivers or []:
+        name = Path(str(driver)).name
+        found = sorted(path.relative_to(reference_root).as_posix()
+                       for path in reference_root.rglob(name))
+        driver_rows.append({"driver": name, "found": found, "exists": bool(found)})
+        if not found:
+            issues.append(
+                f"EXTRA_DRIVERS 声明的 {name} 在官方包里不存在：生成前从 EXTRA_DRIVERS 移除，"
+                "否则工程引用空文件")
+    report["extra_drivers"] = driver_rows
+
+    clock_rows: dict[str, list[str]] = {}
+    for file in reference_root.rglob("system_ht32*.c"):
+        try:
+            text = file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        clock_rows[file.relative_to(reference_root).as_posix()] = [
+            mark for mark in _CLOCK_MARKS if mark in text]
+    report["clock_patches"] = clock_rows
+    modes = {tuple(mark for mark in marks if mark in ("PLL_CLK_SRC", "HCLK_SRC"))
+             for marks in clock_rows.values() if marks}
+    if len(modes) > 1:
+        warnings.append(
+            "system_*.c 的时钟补丁模式不唯一（HSE_ENABLE+PLL_CLK_SRC vs HCLK_SRC）："
+            "生成器不能假定单一模式，需按家族逐个确认")
+    report["issues"] = issues
+    report["warnings"] = warnings
+    report["status"] = "blocked" if issues else ("warn" if warnings else "ok")
+    return report
+
+
+def run_precheck(project_root: Path | str, reference_root: Path | str, *,
+                 chips: list[str] | None = None,
+                 extra_drivers: list[str] | None = None) -> OperationResult:
+    report = precheck(project_root, reference_root, chips=chips, extra_drivers=extra_drivers)
+    result = OperationResult.start(
+        "fwlib-precheck", None, RuntimePaths.for_project(Path(project_root)).project_id)
+    result.observations = report
+    return result.finish(str(report["status"]))
 
 
 # --------------------------------------------------------------------------- CLI 入口

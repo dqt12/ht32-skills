@@ -96,6 +96,46 @@ def _resolve_flm(spec: str) -> Path | None:
     return path if path.is_file() else None
 
 
+_JLINK_LINE_RE = re.compile(r"j-?link|jlinkarm|segger", re.I)
+_FAILURE_WORD_RE = re.compile(
+    r"fail|cannot|could not|unable|not support|no device|not found|timeout|timed out|denied", re.I)
+
+
+def _is_jlink_noise(line: str) -> bool:
+    """J-Link/SEGGER 自己的提示行：带 error 字样但无失败关键字，烧录成功时属噪声。"""
+    return bool(_JLINK_LINE_RE.search(line)) and not _FAILURE_WORD_RE.search(line)
+
+
+_JLINK_LOG_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"ARM7\s+is\s+not\s+supported", re.I),
+     "JLinkLog 报 ARM7 is not supported via SWD：JLinkSettings.ini 的 [FLASH] Device 被 Keil 写成 ARM7，"
+     "跑 keil configure --debugger jlink 会自动改成内核名"),
+    (re.compile(r"Failed to set device|Could not set device|Device\s+\S+\s+not\s+found", re.I),
+     "JLinkLog 报器件设置失败：确认目标板供电、SWD 接线与 J-Link 固件版本"),
+    (re.compile(r"Could not connect|Cannot connect", re.I),
+     "JLinkLog 报连接失败：确认探针未被其他进程占用，或先用 J-Link Commander 连通"),
+)
+
+
+def _jlink_log_issues(uvprojx: Path) -> list[str]:
+    """J-Link 工程的失败原因在 JLinkLog.txt 里（uvoptx 的 -FN/-FF 解析不出器件侧问题）。"""
+    log = uvprojx.parent / "JLinkLog.txt"
+    if not log.is_file():
+        return ["J-Link 工程未找到 JLinkLog.txt（Keil 调 J-Link 时在工程目录生成）："
+                "先跑一次烧录，再看里面的 Device= 与 Failed to set device"]
+    try:
+        text = log.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        return [f"JLinkLog.txt 读取失败：{error}"]
+    issues = [hint for pattern, hint in _JLINK_LOG_PATTERNS if pattern.search(text)]
+    if not issues:
+        for line in text.splitlines():
+            if re.search(r"\b(ERROR|FAILED|Fatal)\b", line, re.I):
+                issues.append(f"JLinkLog：{line.strip()[:160]}")
+                break
+    return issues
+
+
 def _flash_diagnosis(ctx: OperationContext) -> dict[str, object]:
     """flash 失败时的工程侧诊断：注册项、-FC/-FL0/-FL1 与 uvprojx 内存节点对照。
 
@@ -114,9 +154,16 @@ def _flash_diagnosis(ctx: OperationContext) -> dict[str, object]:
     entries = {key: name for key, name in re.findall(
         r"<Key>([^<]+)</Key>\s*<Name>([^<]*)</Name>", text, re.S)}
     pmon = re.search(r"<pMon>([^<]*)</pMon>", text)
-    params["pMon"] = pmon.group(1) if pmon else None
+    pmon_text = pmon.group(1) if pmon else ""
+    params["pMon"] = pmon_text or None
     params["keys"] = sorted(entries)
-    active = entries.get("UL2CM3") or entries.get("CMSIS_AGDI") or ""
+    # 按 pMon 选当前驱动的参数串：J-Link 工程只有 JL2CM3，没有 CMSIS_AGDI
+    order = ("JL2CM3", "CMSIS_AGDI", "UL2CM3")
+    active_key = next((key for key in order if entries.get(key) and key.lower() in pmon_text.lower()), "")
+    if not active_key:
+        active_key = next((key for key in order if entries.get(key)), "")
+    active = entries.get(active_key, "")
+    params["active"] = active_key or None
 
     def value(flag: str) -> int | None:
         m = re.search(rf"-{flag}([0-9A-Fa-f]+)", active)
@@ -139,10 +186,13 @@ def _flash_diagnosis(ctx: OperationContext) -> dict[str, object]:
                 f"DFP 未注册或 Flash 算法文件缺失（-FP0 解析不到 {params['fp0']}）："
                 "确认本器件 DFP 已安装（工程内 utilities\\pack\\*.pack 双击安装），"
                 "再到 Flash Download 重新 Add 算法")
-    if "CMSIS_AGDI" not in entries:
-        issues.append("缺 CMSIS_AGDI 注册项（MDK 5.23 下 RAM for Algorithm 可能为 0、Reset and Run 不勾）")
-    elif "-FO15" not in entries["CMSIS_AGDI"]:
-        issues.append("CMSIS_AGDI 缺 -FO15（Reset and Run 未启用）")
+    if active_key in {"CMSIS_AGDI", "UL2CM3"}:
+        if "CMSIS_AGDI" not in entries:
+            issues.append("缺 CMSIS_AGDI 注册项（MDK 5.23 下 RAM for Algorithm 可能为 0、Reset and Run 不勾）")
+        elif "-FO15" not in entries["CMSIS_AGDI"]:
+            issues.append("CMSIS_AGDI 缺 -FO15（Reset and Run 未启用）")
+    elif active_key == "JL2CM3":
+        issues.extend(_jlink_log_issues(ctx.uvprojx))
     if not params["fc"]:
         issues.append("-FC 缺失或为 0（Flash 算法没有 RAM 工作区）")
     project_text = ctx.uvprojx.read_text(encoding="utf-8", errors="replace")
@@ -174,6 +224,10 @@ def _summarize_tool_output(operation: str, text: str) -> dict[str, object]:
         summary["flash"] = {key: (flag in text) for key, flag in _FLASH_FLAGS.items()}
     error_lines = [line.strip() for line in text.splitlines()
                    if re.search(r"\berror\b|错误", line, re.IGNORECASE) and not _COUNTS_RE.search(line)]
+    noise = [line for line in error_lines if _is_jlink_noise(line)]
+    if noise:
+        summary["warning_lines"] = noise[:5]
+        error_lines = [line for line in error_lines if not _is_jlink_noise(line)]
     if error_lines:
         summary["error_lines"] = error_lines[:5]
     return summary
@@ -334,8 +388,16 @@ class KeilBackend:
         else:
             result.warnings.append("未配置 tools.uv4_exe，无法校验 Keil 里是否装了该调试器驱动；工程文件已按所选驱动写好")
         if report.get("debugger") == "jlink" and not report.get("dry_run"):
-            if ini_issue := keil_config.jlink_settings_ini_issue(ctx.uvprojx):
-                result.warnings.append(ini_issue)
+            repair = keil_config.repair_jlink_settings(ctx.uvprojx)
+            if repair.get("fixed"):
+                result.warnings.append(
+                    f"{Path(str(repair['path'])).name} 的 [FLASH] Device 原为 \"ARM7\"（Keil 的 "
+                    f"JL2CM3.dll 给 HT32 器件生成的错误值），已自动改为 {repair['kernel']}；"
+                    f"备份 {repair['backup']}")
+                result.artifacts["jlink_settings_backup"] = str(repair["backup"])
+            elif ini_issue := keil_config.jlink_settings_ini_issue(ctx.uvprojx):
+                reason = str(repair.get("reason") or "")
+                result.warnings.append(ini_issue if not reason else f"{ini_issue}（自动修正未执行：{reason}）")
             dll = keil_jlink_dll(ctx.tools.get("uv4_exe"), ctx.tools.get("jlink_exe"))
             if dll.get("status") == "outdated":
                 result.warnings.append(

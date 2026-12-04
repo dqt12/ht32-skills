@@ -207,6 +207,70 @@ class FwlibTest(unittest.TestCase):
         conf = (self.project / "project/Src_USER/ht32f5xxxx_conf.h").read_text(encoding="utf-8")
         self.assertIn("#define DUP 3", conf)
 
+    def test_apply_handles_non_header_and_extra_file_items(self):
+        """反馈 20：plan 含 non_header_modified / extra_files 时 apply/refresh 不能因键名不一致 KeyError。"""
+        files = dict(OLD_FILES)
+        files["utilities/common/u.c"] = "/* old impl */\n"
+        _make_tree(self.project, OLD_PACKAGE, files)
+        for relative, text in USER_EDITS.items():
+            _write(self.project / relative, text)
+        _write(self.project / "utilities/common/u.c", "/* user impl */\n")
+        _write(self.project / "utilities/USER_NOTE.txt", "note\n")
+        plan = self.plan()
+        self.assertEqual([row["file"] for row in plan["non_header_modified"]],
+                         ["utilities/common/u.c"])
+        self.assertEqual([row["file"] for row in plan["extra_files"]],
+                         ["utilities/USER_NOTE.txt"])
+        decisions = self.decisions({
+            plan["non_header_modified"][0]["id"]: "keep",
+            plan["extra_files"][0]["id"]: "keep",
+        })
+        outcome = apply_plan(self.project, plan["plan_path"], decisions)
+        self.assertTrue(Path(outcome["backup"]).is_file())
+        self.assertEqual((self.project / "utilities/common/u.c").read_text(encoding="utf-8"),
+                         "/* user impl */\n")
+        self.assertEqual((self.project / "utilities/USER_NOTE.txt").read_text(encoding="utf-8"),
+                         "note\n")
+
+    def test_apply_staging_lives_in_writable_global_dir(self):
+        """反馈 21：staging 建在全局可写目录（<home>/staging），不用系统临时目录的 0700 目录。"""
+        plan = self.plan()
+        seen = {}
+        real_mkdtemp = tempfile.mkdtemp
+
+        def recording_mkdtemp(*args, **kwargs):
+            seen["dir"] = kwargs.get("dir")
+            return real_mkdtemp(*args, **kwargs)
+
+        with patch("ht32_runtime.fwlib.tempfile.mkdtemp", recording_mkdtemp):
+            apply_plan(self.project, plan["plan_path"])
+        self.assertEqual(Path(seen["dir"]), self.home / "staging")
+        self.assertEqual(list((self.home / "staging").glob("ht32-fwlib-*")), [])  # 用完即删
+
+    def test_apply_staging_failure_is_blocked_not_crash(self):
+        """反馈 21：staging 创建失败要变成 blocked（FwlibError，带 HT32_SKILLS_HOME 指引），不是 exit 4。"""
+        plan = self.plan()
+        with patch("ht32_runtime.fwlib.tempfile.mkdtemp", side_effect=OSError("denied")):
+            with self.assertRaises(FwlibError) as caught:
+                apply_plan(self.project, plan["plan_path"])
+        self.assertIn("HT32_SKILLS_HOME", str(caught.exception))
+
+    def test_plan_reports_project_file_diff_without_modifying(self):
+        """反馈 22：plan 要列出 uvprojx/uvoptx/it.c 的差异（只报告，不改工程文件）。"""
+        relative = "project/MDK_ARMv5/demo.uvprojx"
+        old = "<Project><Target><Device>HT32F52352</Device></Target></Project>"
+        new = "<Project><Target><Device>HT32F52352</Device><!-- new --></Target></Project>"
+        _write(self.project / relative, old)
+        _write(self.bundle / relative, new)
+        _write(self.project / "project/MDK_ARMv5/demo_it.c", "int main(void){return 0;}\n")
+        plan = self.plan()
+        rows = {row["path"]: row for row in plan["project_files_diff"]}
+        self.assertEqual(rows[relative]["status"], "differs")
+        self.assertGreater(rows[relative]["changed_lines"], 0)
+        self.assertEqual(rows["project/MDK_ARMv5/demo_it.c"]["status"], "only_in_project")
+        self.assertEqual((self.project / relative).read_text(encoding="utf-8"), old)
+        self.assertTrue(any("只报告、不修改" in item for item in plan["warnings"]))
+
     def test_plan_is_invalidated_when_project_changes(self):
         plan = self.plan()
         _write(self.project / "library/HT32F5xxxx_Driver/inc/a.h", "/* changed after plan */\n")
@@ -232,6 +296,80 @@ class FwlibTest(unittest.TestCase):
         _write(lock_path, json.dumps(lock, ensure_ascii=False))
         with self.assertRaises(FwlibError):
             build_plan(self.project, self.bundle)
+
+
+class FwlibPrecheckTest(unittest.TestCase):
+    """反馈 19：多 IC 生成前的库版本一致性校验。"""
+
+    HEADER = ("/**\n * @file ht32f5xxxx_01.h\n"
+              " * @version $Rev:: {rev}        $\n"
+              " * @date    $Date:: {date} #$\n */\n"
+              "#if !defined(USE_HT32F52342_52) && !defined(USE_HT32F50220_30)\n"
+              "#error Please add \"USE_HT32Fxxxxx_xx\" define\n"
+              "#endif\n")
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.project = self.root / "project"
+        self.reference = self.root / "reference"
+        self.build(self.reference, rev="10034", date="2026-10-06")
+        self.build(self.project, rev="10034", date="2026-10-06")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def build(self, root: Path, *, rev: str, date: str):
+        _write(root / "library/Device/Holtek/HT32F5xxxx/Include/ht32f5xxxx_01.h",
+               self.HEADER.format(rev=rev, date=date))
+        _write(root / "library/HT32F5xxxx_Driver/inc/ht32_config.h",
+               "#ifdef USE_HT32F52352_SK\n  #define USE_HT32F52342_52\n#endif\n")
+        _write(root / "utilities/ht32_board.h", "/* board */\n")
+        _write(root / "utilities/ht32f5xxxx_usbd.c", "/* usbd */\n")
+        _write(root / "project_template/IP/Template/system_ht32f5xxxx_01.c",
+               "#define HSE_ENABLE (1)\n#define PLL_CLK_SRC (1)\n")
+
+    def test_current_snapshot_passes_with_alias_resolution(self):
+        from ht32_runtime.fwlib import precheck
+        report = precheck(self.project, self.reference,
+                          chips=["HT32F52352"], extra_drivers=["ht32f5xxxx_usbd.c"])
+        self.assertEqual(report["status"], "ok", report["issues"])
+        self.assertTrue(report["chips"][0]["supported"])
+        self.assertIn("USE_HT32F52342_52", report["chips"][0]["resolved"])
+        self.assertTrue(report["extra_drivers"][0]["exists"])
+
+    def test_half_replaced_snapshot_is_blocked(self):
+        from ht32_runtime.fwlib import precheck
+        _write(self.project / "utilities/ht32_board.h", "/* old board */\n")
+        report = precheck(self.project, self.reference)
+        self.assertEqual(report["status"], "blocked")
+        self.assertTrue(any("版本不一致" in issue for issue in report["issues"]))
+
+    def test_old_snapshot_is_blocked(self):
+        from ht32_runtime.fwlib import precheck
+        self.build(self.project, rev="6189", date="2022-09")
+        report = precheck(self.project, self.reference)
+        self.assertEqual(report["status"], "blocked")
+        joined = " ".join(report["issues"])
+        self.assertIn("Rev 6189", joined)
+        self.assertIn("10034", joined)
+
+    def test_unsupported_chip_and_missing_driver_are_blocked(self):
+        from ht32_runtime.fwlib import precheck
+        report = precheck(self.project, self.reference,
+                          chips=["HT32F99999"], extra_drivers=["ht32f5xxxx_qspi.c"])
+        self.assertEqual(report["status"], "blocked")
+        joined = " ".join(report["issues"])
+        self.assertIn("HT32F99999", joined)
+        self.assertIn("ht32f5xxxx_qspi.c", joined)
+
+    def test_mixed_clock_patch_modes_only_warn(self):
+        from ht32_runtime.fwlib import precheck
+        _write(self.reference / "project_template/IP/Template_B/system_ht32f5xxxx_13.c",
+               "#define HCLK_SRC (1)\n")
+        report = precheck(self.project, self.reference)
+        self.assertEqual(report["status"], "warn")
+        self.assertTrue(any("时钟补丁模式不唯一" in item for item in report["warnings"]))
 
 
 if __name__ == "__main__":

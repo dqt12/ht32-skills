@@ -1,6 +1,6 @@
 ---
 name: ht32
-version: 1.2.0
+version: 1.2.1
 description: >-
   HT32 单一主入口：芯片选型咨询、从零新建工程、已有工程续开发（写码/改码/修 bug）、
   同系列型号迁移（如 HT32F50230 → HT32F50241）、工程固件库整体更新（换库/升级 library 与 utilities）、

@@ -12,7 +12,8 @@ from .config import ConfigError, config_view, init_project_config, load_machine_
 from .context import project_context
 from .environment import check_environment, read_dfp_requirement
 from .fetch import run_fetch
-from .fwlib import run_apply as fwlib_run_apply, run_plan as fwlib_run_plan
+from .fwlib import run_apply as fwlib_run_apply, run_plan as fwlib_run_plan, \
+    run_precheck as fwlib_run_precheck
 from .models import DebuggerConfig, OperationResult
 from .paths import RuntimePaths
 from .process import ToolExecutionError
@@ -89,6 +90,13 @@ def build_parser():
     fwlib_apply.add_argument("--plan", type=Path, required=True, help="fwlib plan 产出的计划文件")
     fwlib_apply.add_argument("--decisions", type=Path, help="待裁决项的逐项决定 JSON")
     fwlib_apply.add_argument("--yes", action="store_true", help="确认整套替换 library/utilities 与配置文件")
+    fwlib_precheck = _leaf(fwlib, "precheck")
+    fwlib_precheck.add_argument("--reference", type=Path, required=True,
+                                help="现行官方固件库包目录（code MCP 导出的底稿）")
+    fwlib_precheck.add_argument("--chip", action="append", default=[],
+                                help="ic_table.ini 里要生成的芯片（可重复）")
+    fwlib_precheck.add_argument("--extra-driver", action="append", default=[],
+                                help="EXTRA_DRIVERS 声明的驱动文件名（可重复），校验官方包里是否存在")
 
     env = groups.add_parser("env", exit_on_error=False).add_subparsers(dest="action", required=True, parser_class=JsonArgumentParser)
     _leaf(env, "check", overrides=True, project_required=False)
@@ -207,6 +215,9 @@ def _execute(args):
     if args.group == "fwlib":
         if args.action == "plan":
             return fwlib_run_plan(args.project, args.new_bundle)
+        if args.action == "precheck":
+            return fwlib_run_precheck(args.project, args.reference,
+                                      chips=args.chip, extra_drivers=args.extra_driver)
         if not args.yes:
             raise ConfigError("fwlib apply 需要 --yes（将整套替换 library/utilities 与配置文件）")
         return fwlib_run_apply(args.project, args.plan, args.decisions)

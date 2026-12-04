@@ -232,7 +232,39 @@ class KeilBackendTest(unittest.TestCase):
         self.assertIn("退出码 2", str(caught.exception))
         self.assertTrue(Path(caught.exception.log_path).is_file())
 
-    def test_build_skips_debugger_validation_while_flash_keeps_it(self):        # build/rebuild/clean 是纯编译动作，不接触调试器，debugger 语义不阻断
+    def test_flash_diagnosis_recognizes_jlink_project(self):
+        """反馈 18：J-Link 工程（只有 JL2CM3）不应被误诊为「缺 CMSIS_AGDI」。"""
+        from ht32_runtime.backends.keil import _flash_diagnosis
+        (self.root / "demo.uvoptx").write_text(
+            "<Target><TargetOption><DebugOpt><pMon>Segger\\JL2CM3.dll</pMon>"
+            "<TargetDriverDllRegistry><SetRegEntry><Number>0</Number><Key>JL2CM3</Key>"
+            "<Name>-O78 -S0 -A0 -C0 -JU1 -JI127.0.0.1 -JP0 -RST0 -N00(\"ARM CoreSight SW-DP\") "
+            "-TC1000000 -FO15 -FC1000 -FN1 -FF0HT32F_512.FLM -FS010000000 -FL0100000 "
+            "-FP0($$Device:HT32F52352$ARM\\Flash\\HT32F_512.FLM)</Name></SetRegEntry>"
+            "</TargetDriverDllRegistry></DebugOpt></TargetOption></Target>", encoding="utf-8")
+        (self.root / "JLinkLog.txt").write_text(
+            "Firmware: J-Link V11 compiled Nov 1 2024\nDevice \"ARM7\" selected.\n"
+            "ARM7 is not supported via SWD.\nFailed to set device.\n", encoding="utf-8")
+        diagnosis = _flash_diagnosis(self.ctx())
+        joined = "；".join(str(item) for item in diagnosis["issues"])
+        self.assertEqual(diagnosis["params"]["active"], "JL2CM3")
+        self.assertIn("JLinkLog", joined)
+        self.assertIn("ARM7", joined)
+        self.assertNotIn("缺 CMSIS_AGDI", joined)
+
+    def test_flash_summary_demotes_harmless_jlink_lines(self):
+        """反馈 18：烧录成功时 J-Link 自身带 error 字样的提示不应留在 error_lines。"""
+        from ht32_runtime.backends.keil import _summarize_tool_output
+        summary = _summarize_tool_output(
+            "flash",
+            "Erase Done.\nProgramming Done.\nVerify OK.\n"
+            "J-Link: ERROR: deprecated option -x ignored\n"
+            "J-Link: ERROR: Failed to set device ARM7\n")
+        self.assertIn("J-Link: ERROR: deprecated option -x ignored", summary.get("warning_lines", []))
+        self.assertEqual(summary.get("error_lines"), ["J-Link: ERROR: Failed to set device ARM7"])
+
+    def test_build_skips_debugger_validation_while_flash_keeps_it(self):
+        # build/rebuild/clean 是纯编译动作，不接触调试器，debugger 语义不阻断
         ctx = self.ctx(DebuggerConfig("keil", None, "jtag", 1000))
         backend = KeilBackend(Runner())
         self.assertEqual(backend.build(ctx).status, "ok")

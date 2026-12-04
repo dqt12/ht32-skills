@@ -42,6 +42,21 @@ python "<global-skill-root>\_ht32-runtime\ht32.py" fetch --url "<zip URL>" --out
 
 - 校验新包 `config_id` / 芯片 / 板型 / 编译链 / 时钟 / retarget 与工程一致；不一致 → 阻断
 
+### 第 2.5 步 · 库版本一致性预检（多 IC 工程与旧工程必做）
+
+```
+python "<global-skill-root>\_ht32-runtime\ht32.py" fwlib precheck --project "<工程根>" --reference "<新库目录>" --chip "<型号>" --extra-driver "<驱动文件名>"
+```
+
+`--chip` 按 `ic_table.ini` 的芯片逐个传（可重复），`--extra-driver` 按 `EXTRA_DRIVERS` 逐项传。
+结论 `blocked` → **不得继续生成/替换**，把 `issues` 原样给用户。校验口径：
+
+- `library/` 与 `utilities/` 必须是**同一份现行官方包整包**（diff 计数为 0）；只换一半或整体旧快照都阻断
+- 器件头 `$Rev:: n n n n $` 必须与现行包一致（旧快照会缺芯片宏与寄存器字段）
+- 芯片是否受支持 = 设备头 `USE_HT32F...` 守卫列表 + `ht32_config.h` 别名链（先解析别名再判断），不假定宏名
+- `EXTRA_DRIVERS` 逐项校验文件存在（如 `ht32f5xxxx_qspi.c` 在现行官方包中不存在，生成前移除）
+- `system_*.c` 时钟补丁模式按家族确认：`HSE_ENABLE`+`PLL_CLK_SRC` 与仅 `HCLK_SRC` 两种并存，生成器不能假定唯一模式
+
 ### 第 3 步 · 生成变更清单（只读）
 
 ```

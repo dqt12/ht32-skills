@@ -63,6 +63,11 @@
   外设需求、工具链快照来源；把结果暂存在本轮上下文里
 - **不写文件**：目标工程根要到第 5/6 步导出落盘后才存在，提前写只会写到错误位置
 - 依赖 `config init` 的 debugger 四值先留「待补」，第 6 步落盘后统一写
+- **多 IC 生成前置校验**：需求是从 `tools/multi_ic` + `ic_table.ini` 批量生成多个工程时，
+  先把「库版本一致性」当硬前提——工程内 `library/` 与 `utilities/` 必须是同一份现行官方包整包
+  （不允许只换 Device/Driver 或只改 C_DEFINE）。生成前按 **fwlib-update** 第 2.5 步跑
+  `fwlib precheck`，`blocked` 就先整套替换再生成；芯片宏支持按设备头守卫 + `ht32_config.h`
+  别名链判定，`EXTRA_DRIVERS` 逐项校验文件存在，`system_*.c` 时钟补丁按家族确认
 
 ### 第 4 步 · 需求能力评估与私有组件选择（必做）
 

@@ -171,6 +171,43 @@ def _build_name(driver: Driver, tail: str, *, speed_khz: int | None, probe_seria
     return f"{head} {tail}".strip()
 
 
+_CONTAINERS: dict[str, tuple[str, ...]] = {
+    "Driver": ("TargetDlls", "DebugOption"),
+    "Flash2": ("Utilities",),
+    "pMon": ("DebugOpt",),
+}
+
+
+def _insert_block(text: str, tag: str, block: str) -> str:
+    """缺失节点时按 Keil 的父子结构插入（下次 Keil 保存会补齐顺序）。"""
+    containers = _CONTAINERS.get(tag, ())
+    for container in containers:
+        close_tag = f"</{container}>"
+        if close_tag in text:
+            return text.replace(close_tag, block + close_tag, 1)
+        open_tag = f"<{container}>"
+        if open_tag in text:
+            return text.replace(open_tag, open_tag + block, 1)
+    if containers and "</TargetOption>" in text:
+        wrapped = f"<{containers[0]}>{block}</{containers[0]}>"
+        return text.replace("</TargetOption>", wrapped + "</TargetOption>", 1)
+    return text + block
+
+
+def _set_block(text: str, pattern: re.Pattern[str], tag: str,
+               value: str) -> tuple[str, bool]:
+    """写入 ``<tag>value</tag>``：命中则替换，缺失则插入。返回 (text, 是否本来就有)。"""
+    block = f"<{tag}>{value}</{tag}>"
+    if pattern.search(text):
+        return pattern.sub(lambda _m: block, text, count=1), True
+    return _insert_block(text, tag, block), False
+
+
+def _first_block(pattern: re.Pattern[str], text: str) -> str:
+    match = pattern.search(text)
+    return match.group(0) if match else ""
+
+
 def _replace_registry(text: str, driver: Driver, name: str) -> tuple[str, bool]:
     """把 driver.key 的参数串换成 name；没有该条目就在注册表末尾插一条。"""
     pattern = re.compile(
@@ -221,17 +258,17 @@ def switch(uvprojx: Path, debugger: str, *, speed_khz: int | None = None,
     tail = existing[existing.index("-N00("):] if "-N00(" in existing else existing
     name = _build_name(driver, tail, speed_khz=speed_khz, probe_serial=probe_serial)
 
-    new_project = _FLASH2_RE.sub(lambda _m: f"<Flash2>{driver.pmon}</Flash2>", project_text, count=1)
-    new_project = _DRIVER_RE.sub(lambda _m: f"<Driver>{driver.pmon}</Driver>", new_project, count=1)
-    new_option = _PMON_RE.sub(lambda _m: f"<pMon>{driver.pmon}</pMon>", option_text, count=1)
+    new_project, _ = _set_block(project_text, _DRIVER_RE, "Driver", driver.pmon)
+    new_project, _ = _set_block(new_project, _FLASH2_RE, "Flash2", driver.pmon)
+    new_option, _ = _set_block(option_text, _PMON_RE, "pMon", driver.pmon)
     new_option, _ = _replace_registry(new_option, driver, name)
 
     changed: list[str] = []
-    if _DRIVER_RE.search(project_text).group(0) != _DRIVER_RE.search(new_project).group(0):
+    if _first_block(_DRIVER_RE, project_text) != _first_block(_DRIVER_RE, new_project):
         changed.append("uvprojx:<DebugOption><TargetDlls><Driver>")
-    if _FLASH2_RE.search(project_text).group(0) != _FLASH2_RE.search(new_project).group(0):
+    if _first_block(_FLASH2_RE, project_text) != _first_block(_FLASH2_RE, new_project):
         changed.append("uvprojx:<Utilities><Flash2>")
-    if _PMON_RE.search(option_text).group(0) != _PMON_RE.search(new_option).group(0):
+    if _first_block(_PMON_RE, option_text) != _first_block(_PMON_RE, new_option):
         changed.append("uvoptx:<pMon>")
     if _registry_name(option_text, driver.key) != name:
         changed.append(f"uvoptx:<TargetDriverDllRegistry>[{driver.key}]")
@@ -287,6 +324,83 @@ def available(uv4_exe: str | Path | None) -> dict[str, object]:
         missing = missing_driver_files(uv4_exe, name)
         report[name] = {"label": driver.label, "pmon": driver.pmon,
                         "installed": not missing, "missing": missing}
+    return report
+
+
+_JI_DEVICE_RE = re.compile(r'(Device\s*=\s*)("?)ARM7\2', re.I)
+_TARGET_DEVICE_RE = re.compile(r"<Device>(.*?)</Device>", re.S)
+
+# 器件名 → Cortex 内核名（J-Link 的 [FLASH] Device 要写内核名而不是 ARM7）。
+# 依据 ht32-wiki 的芯片页：M4=F49x；M3=F123xx 与旧款 F165x/F1755/F1765/F2755；
+# F675x 为 Cortex-M33；其余 HT32F/HT32L 均为 M0+。无法识别时返回 None（不猜）。
+_CORTEX_BY_PREFIX: tuple[tuple[str, str], ...] = (
+    ("HT32F490", "Cortex-M4"), ("HT32F491", "Cortex-M4"), ("HT32F493", "Cortex-M4"),
+    ("HT32F12345", "Cortex-M3"), ("HT32F12364", "Cortex-M3"), ("HT32F12365", "Cortex-M3"),
+    ("HT32F12366", "Cortex-M3"), ("HT32F22366", "Cortex-M3"),
+    ("HT32F165", "Cortex-M3"), ("HT32F1755", "Cortex-M3"), ("HT32F1765", "Cortex-M3"),
+    ("HT32F2755", "Cortex-M3"),
+    ("HT32F675", "Cortex-M33"),
+)
+_CORTEX_M0P_PREFIXES = ("HT32F", "HT32L")
+
+
+def _kernel_for_device(device: str) -> str | None:
+    """按器件名推断 J-Link 应写的 Cortex 内核名；识别不了返回 None。"""
+    name = (device or "").strip().upper()
+    for prefix, kernel in _CORTEX_BY_PREFIX:
+        if name.startswith(prefix):
+            return kernel
+    if name.startswith(_CORTEX_M0P_PREFIXES):
+        return "Cortex-M0+"
+    return None
+
+
+def _target_device(uvprojx: Path) -> str:
+    try:
+        text = uvprojx.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+    match = _TARGET_DEVICE_RE.search(text)
+    return match.group(1).strip() if match else ""
+
+
+def repair_jlink_settings(uvprojx: Path) -> dict[str, object]:
+    """把 JLinkSettings.ini 里被 Keil 写坏的 ``Device="ARM7"`` 改回内核名（幂等）。
+
+    保留原文件的引号风格与行尾；改写前留 ``.bak-<时间戳>`` 备份。
+    返回 ``{"fixed", "device", "kernel", "path", "backup", "reason"}``，reason 说明为何未改。
+    """
+    ini = uvprojx.parent / "JLinkSettings.ini"
+    report: dict[str, object] = {"fixed": False, "device": None, "kernel": None,
+                                 "path": str(ini), "backup": None, "reason": ""}
+    if not ini.is_file():
+        report["reason"] = "无 JLinkSettings.ini"
+        return report
+    try:
+        text = ini.read_text(encoding="utf-8", errors="replace")
+    except OSError as error:
+        report["reason"] = f"读不了 {ini.name}：{error}"
+        return report
+    if not _JI_DEVICE_RE.search(text):
+        report["reason"] = "Device 不是 ARM7，无需修正"
+        return report
+    device = _target_device(uvprojx)
+    kernel = _kernel_for_device(device)
+    report["device"] = device or None
+    report["kernel"] = kernel
+    if not kernel:
+        report["reason"] = f"无法从器件名 {device or '(空)'} 推断内核，请手动把 Device 改为内核名"
+        return report
+    fixed = _JI_DEVICE_RE.sub(lambda m: f'{m.group(1)}"{kernel}"', text, count=1)
+    stamp = datetime.now().strftime("%Y%m%dT%H%M%S")
+    backup = ini.with_name(f"{ini.name}.bak-{stamp}")
+    try:
+        shutil.copy2(ini, backup)
+        ini.write_text(fixed, encoding="utf-8")
+    except OSError as error:
+        report["reason"] = f"写 {ini.name} 失败：{error}"
+        return report
+    report.update(fixed=True, backup=str(backup))
     return report
 
 

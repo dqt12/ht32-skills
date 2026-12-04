@@ -131,6 +131,30 @@ class KeilConfigTest(unittest.TestCase):
         self.assertEqual(keil_config.read_config(self.uvprojx)["registry_keys"], ["CMSIS_AGDI", "JL2CM3"])
         self.assertEqual(len(ET.fromstring(option).findall(".//SetRegEntry")), 2)
 
+    def test_switch_inserts_driver_when_absent(self):
+        """反馈 17：uvprojx 缺 <Driver>（调试器只在 uvoptx 的 pMon）时不能崩，要补节点。"""
+        self.write(UVPROJX.replace(r"<TargetDlls><Driver>BIN\CMSIS_AGDI.dll</Driver></TargetDlls>",
+                                   "<TargetDlls></TargetDlls>"))
+        report = keil_config.switch(self.uvprojx, "cmsis-dap", speed_khz=500)
+        self.assertIn("uvprojx:<DebugOption><TargetDlls><Driver>", report["changed"])
+        project = self.read(self.uvprojx)
+        ET.fromstring(project)
+        self.assertIn(r"<Driver>BIN\CMSIS_AGDI.dll</Driver>", project)
+        self.assertEqual(keil_config.read_config(self.uvprojx)["driver"], r"BIN\CMSIS_AGDI.dll")
+
+    def test_switch_inserts_flash2_and_pmon_when_absent(self):
+        """反馈 17 同根因：<Flash2>/<pMon> 缺失时同样不能 .group(0) 崩。"""
+        self.write(UVPROJX.replace(r"<Flash2>BIN\CMSIS_AGDI.dll</Flash2>", ""),
+                   UVOPTX.replace(r"<pMon>BIN\CMSIS_AGDI.dll</pMon>", ""))
+        report = keil_config.switch(self.uvprojx, "cmsis-dap")
+        self.assertIn("uvprojx:<Utilities><Flash2>", report["changed"])
+        self.assertIn("uvoptx:<pMon>", report["changed"])
+        ET.fromstring(self.read(self.uvprojx))
+        ET.fromstring(self.read(self.uvoptx))
+        info = keil_config.read_config(self.uvprojx)
+        self.assertEqual(info["flash_driver"], r"BIN\CMSIS_AGDI.dll")
+        self.assertEqual(info["pmon"], r"BIN\CMSIS_AGDI.dll")
+
 
 class KeilConfigureBackendTest(unittest.TestCase):
     def setUp(self):
@@ -171,20 +195,30 @@ class KeilConfigureBackendTest(unittest.TestCase):
         self.assertEqual(result.status, "warn")
         self.assertIn("JL2CM3.dll", " ".join(result.warnings))
 
-    def test_configure_warns_when_jlink_settings_ini_says_arm7(self):
-        """JLinkSettings.ini 的 [FLASH] Device 被 Keil 写成 ARM7 时要告警并给修正指引。"""
-        (self.root / "JLinkSettings.ini").write_text('[FLASH]\r\nDevice="ARM7"\r\n', encoding="utf-8")
+    def test_configure_repairs_jlink_settings_ini_arm7(self):
+        """反馈 16：JLinkSettings.ini 的 Device 被 Keil 写成 ARM7 时要自动改成内核名（幂等）。"""
+        ini = self.root / "JLinkSettings.ini"
+        ini.write_text('[FLASH]\r\nDevice="ARM7"\r\n', encoding="utf-8")
         result = KeilBackend(None).configure(self.ctx(), debugger="jlink")
         self.assertEqual(result.status, "warn")
         joined = " ".join(result.warnings)
         self.assertIn("JLinkSettings.ini", joined)
         self.assertIn("Cortex-M0+", joined)
+        self.assertIn('Device="Cortex-M0+"', ini.read_text(encoding="utf-8"))
+        self.assertTrue(result.artifacts.get("jlink_settings_backup"))
+        self.assertTrue(Path(result.artifacts["jlink_settings_backup"]).is_file())
 
+        # 幂等：第二次运行不再告警，也不再产生备份
+        backups = len(list(self.root.glob("JLinkSettings.ini.bak-*")))
+        again = KeilBackend(None).configure(self.ctx(), debugger="jlink")
+        self.assertFalse(any("ARM7" in item for item in again.warnings))
+        self.assertEqual(len(list(self.root.glob("JLinkSettings.ini.bak-*"))), backups)
+
+        # dry-run 不落盘
+        ini.write_text('[FLASH]\r\nDevice="ARM7"\r\n', encoding="utf-8")
         dry = KeilBackend(None).configure(self.ctx(), debugger="jlink", dry_run=True)
         self.assertFalse(any("ARM7" in item for item in dry.warnings))
-
-        (self.root / "JLinkSettings.ini").write_text('[FLASH]\r\nDevice="Cortex-M0+"\r\n', encoding="utf-8")
-        self.assertFalse(any("ARM7" in item for item in KeilBackend(None).configure(self.ctx(), debugger="jlink").warnings))
+        self.assertIn('Device="ARM7"', ini.read_text(encoding="utf-8"))
 
     def test_configure_blocks_without_uvoptx(self):
         (self.root / "demo.uvoptx").unlink()
