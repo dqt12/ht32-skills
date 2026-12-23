@@ -141,9 +141,70 @@ def keil_jlink_dll(uv4: str | None, jlink_commander: str | None) -> dict[str, ob
             "status": status}
 
 
-def find_ht32_dfp() -> list[str]:
-    roots = [Path(os.environ.get("LOCALAPPDATA", "")) / "Arm" / "Packs" / "Holtek", Path("C:/Keil_v5/ARM/PACK/Holtek")]
-    return [str(path) for root in roots if root.is_dir() for path in root.glob("HT32*DFP*")]
+def _keil_root_from_uv4(uv4_exe: str | None) -> Path | None:
+    """由 uv4_exe（.../UV4/UV4.exe）推出 Keil 根目录。"""
+    if not uv4_exe:
+        return None
+    p = Path(uv4_exe)
+    return p.parent.parent if p.parent.name.upper() == "UV4" else p.parent
+
+
+def _rtepath_dirs(keil_root: Path) -> list[Path]:
+    """读 <Keil 根>/TOOLS.INI 的 RTEPATH（Keil 自定义 Packs 存放目录）。"""
+    out: list[Path] = []
+    for ini in (keil_root / "TOOLS.INI", keil_root / "UV4" / "TOOLS.INI"):
+        if not ini.is_file():
+            continue
+        try:
+            text = ini.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        m = re.search(r'^\s*RTEPATH\s*=\s*"?([^"\r\n]+)"?', text, re.I | re.M)
+        if not m:
+            continue
+        raw = m.group(1).strip()
+        for var in ("$TOOLS$", "$TOOLS", "%TOOLS%"):
+            raw = raw.replace(var, str(keil_root))
+        if raw:
+            out.append(Path(raw))
+    return out
+
+
+def find_ht32_dfp(uv4_exe: str | None = None) -> list[str]:
+    """查找已安装的 HT32 DFP（`HT32*DFP*`）。
+
+    候选按优先级：配置的 uv4_exe 所在 Keil 根下的 `Arm/Packs` 与 `ARM/PACK`
+    （覆盖非默认安装路径 / 多版本共存机）→ 该 Keil 根 `TOOLS.INI` 的 RTEPATH
+    （Keil 自定义 Packs 目录）→ 用户目录 `%LOCALAPPDATA%/Arm/Packs/Holtek`
+    → 默认 `C:/Keil_v5/ARM/PACK/Holtek`。
+    """
+    candidates: list[Path] = []
+    keil_root = _keil_root_from_uv4(uv4_exe)
+    if keil_root is not None:
+        candidates += [
+            keil_root / "Arm" / "Packs" / "Holtek",
+            keil_root / "ARM" / "PACK" / "Holtek",
+            keil_root / "ARM" / "Packs" / "Holtek",
+        ]
+        candidates += [rte / "Holtek" for rte in _rtepath_dirs(keil_root)]
+    candidates += [
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Arm" / "Packs" / "Holtek",
+        Path("C:/Keil_v5/ARM/PACK/Holtek"),
+    ]
+    found: list[str] = []
+    seen: set[str] = set()
+    for cand in candidates:
+        try:
+            if not cand.is_dir():
+                continue
+            for path in sorted(cand.glob("HT32*DFP*")):
+                key = str(path).lower()
+                if key not in seen:
+                    seen.add(key)
+                    found.append(str(path))
+        except OSError:
+            continue
+    return found
 
 
 VERSION_ONLY_RE = re.compile(r"^\d+(?:\.\d+){1,3}$")
@@ -504,7 +565,7 @@ def find_clang_format() -> dict[str, object]:
 
 def check_environment(tools: dict[str, str | None],
                       requirement: dict[str, str] | None = None) -> dict[str, object]:
-    uv4 = find_uv4(tools.get("uv4_exe")); jlink = find_jlink_tools(tools); dfp = find_ht32_dfp(); cmsis = enumerate_cmsis_dap(); probes = enumerate_jlink_probes(jlink["commander"]); serial = enumerate_serial_ports()
+    uv4 = find_uv4(tools.get("uv4_exe")); jlink = find_jlink_tools(tools); dfp = find_ht32_dfp(uv4 or tools.get("uv4_exe")); cmsis = enumerate_cmsis_dap(); probes = enumerate_jlink_probes(jlink["commander"]); serial = enumerate_serial_ports()
     dfp_packs = [parse_dfp_pack(p) for p in dfp]
     version, version_source = skill_version()
     return {

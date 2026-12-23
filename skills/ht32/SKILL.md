@@ -1,6 +1,6 @@
 ---
 name: ht32
-version: 1.2.1
+version: 1.2.3
 description: >-
   HT32 单一主入口：芯片选型咨询、从零新建工程、已有工程续开发（写码/改码/修 bug）、
   同系列型号迁移（如 HT32F50230 → HT32F50241）、工程固件库整体更新（换库/升级 library 与 utilities）、
@@ -62,6 +62,13 @@ runtime（`_ht32-runtime/ht32.py`，与本 Skill 目录同级）。**本文件�
 6. 型号迁移只支持**同系列**（同一固件库包，用 `list_libraries` 实测判定）；跨系列说明不支持，
    给替代路径（新建工程 + 功能搬运），不硬改工程
 
+**env-check 核心判定**（够判就不必再读 `workflows/env-check.md`；排障与全量检测项才读它）：
+
+- MCP 连通：`get_wiki_version` / `get_code_version` 各一次；任一不通即 **blocked**，输出配置指引后停止
+- 本地工具链：`python "<global-skill-root>\_ht32-runtime\ht32.py" env check --project "<project-root>"`
+  （新建工程未导出时改跑 `<主包目录>\scripts\check_local_tools.ps1 -Json`）
+- `unknown` ≠ 缺失：先继续，真失败再按 `workflows/env-check.md` 排障
+
 ## 执行后端
 
 默认 **Keil MDK v5（UV4）+ ARM Compiler 5**：编译、烧录、调试都经 UV4；调试器（e-Link32 Pro /
@@ -120,9 +127,6 @@ python "<global-skill-root>\_ht32-runtime\ht32.py" workflow run --project "<proj
 - **写码约定**：`references/code-style.md`（分层命名 / 类型 / 注释）+ 工程 `HT32_PROJECT.md` 第 8 节
   + `.clang-format`（排版唯一源）。既有工程先定风格基线（沿用现有风格 / 采用 skill 规范，
   见 `workflows/dev-assist.md` 第 2 步）；RTOS 不在本 Skill 覆盖范围
-- **IAP/OTA 联合工程**：`export_project_bundle` 只产出单个自包含 Keil 工程，**新建工程时不直接导出**
-  IAP+AP 等 OTA 联合工程（须明确告知用户）；但 **续开发可支持**——按 wiki MCP 的 IAP 知识
-  （`ht32-iap` / `isp-iap` / `example_iap_ap`）在已有工程上实现 Flash 分区、跳转与更新协议
 
 ## 安全边界
 
@@ -142,15 +146,7 @@ python "<global-skill-root>\_ht32-runtime\ht32.py" workflow run --project "<proj
   串口 skill 按上面的后端优先级优先用用户的；外部 skill 结果**不能与本包证据混算**
 - MCP-only 取证：规格 / 引脚 / 库 API 只来自 wiki / code MCP；答不出 → `submit_feedback` 上报 +
   `HT32_PROJECT.md` 标「待核对（MCP 未覆盖）」，不绕过、不编造
-- **私有组件也只走 code MCP**：`list_components` 发现 → `search_component_code` /
-  `read_component_file` 取证 → `export_project_bundle(components=[...])` 并入；只接受
-  `"<component_id>@<tag>"`，不回退 branch/HEAD，不在本机 clone；已导出工程按
-  `manifest/components-lock.json` 锁定
-- **标准组件优先（必做评估）**：需求涉及时基/延时、串口收发（含中断发送）、Flash 参数存取、
-  状态机时，建工程必须先经 code MCP `list_components` + `get_component_info` 比对已登记组件的
-  `provides`，能复用则不重复实现；零组件也要给出理由并记入交付说明与 `HT32_PROJECT.md` 第 4 节。
-  「已验证型号」是验证样本、不是适用白名单——未验证型号可选用，但须标注并实测；
-  `not_provides` 只表示组件不做该能力，不等于引入后与既有实现冲突（共存边界看 `composability`）
+- **组件只走 code MCP 且必须先评估**：可复用的登记组件优先复用、不重复实现；`list_components` 发现 → `get_component_info` 比对 `provides` 再决定。`"<component_id>@<tag>"` 只接受 MCP 返回过的值，不回退 branch/HEAD、不在本机 clone；已导出工程按 `manifest/components-lock.json` 锁定。细则见 `workflows/project-create.md` 第 4 步与 `references/mcp-tools.md`
 - **本 Skill 自身缺陷走 code MCP** `submit_feedback(issue_type="skill_defect")`：`skill_version`
   传实测值，`question` 抄用户原话，`details` 写现象 + 日志路径；不静默吞掉
 - 统一返回 JSON，按 status/exit code 汇报（ok=0 / warn=0 / blocked=2 / error=3 / 异常=4）

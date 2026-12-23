@@ -380,5 +380,39 @@ class DfpRequirementTest(unittest.TestCase):
         self.assertEqual(obs["dfp"]["requirement"]["status"], "below-minimum")
 
 
+class FindHt32DfpTest(unittest.TestCase):
+    """2026-12-22 反馈 #1：非默认 Keil 安装路径下 find_ht32_dfp 必须能命中 DFP。"""
+
+    def test_finds_dfp_under_configured_keil_root(self):
+        import os
+        from ht32_runtime.environment import find_ht32_dfp
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            keil = tmp / "keil5.25"
+            (keil / "UV4").mkdir(parents=True)
+            (keil / "UV4" / "UV4.exe").write_bytes(b"")
+            dfp = keil / "Arm" / "Packs" / "Holtek" / "HT32_DFP" / "1.0.75"
+            dfp.mkdir(parents=True)
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(tmp / "no-appdata")}):
+                found = find_ht32_dfp(str(keil / "UV4" / "UV4.exe"))
+            self.assertIn(str(dfp.parent), found)
+
+    def test_finds_dfp_via_tools_ini_rtepath(self):
+        import os
+        from ht32_runtime.environment import find_ht32_dfp
+        with tempfile.TemporaryDirectory() as td:
+            tmp = Path(td)
+            keil = tmp / "keil_custom"
+            (keil / "UV4").mkdir(parents=True)
+            (keil / "UV4" / "UV4.exe").write_bytes(b"")
+            rte = tmp / "rte_packs"
+            (rte / "Holtek" / "HT32_DFP" / "1.0.78").mkdir(parents=True)
+            (keil / "TOOLS.INI").write_text(
+                '[UV2]\nRTEPATH="%s"\n' % rte, encoding="utf-8")
+            with patch.dict(os.environ, {"LOCALAPPDATA": str(tmp / "no-appdata")}):
+                found = find_ht32_dfp(str(keil / "UV4" / "UV4.exe"))
+            self.assertIn(str(rte / "Holtek" / "HT32_DFP"), found)
+
+
 if __name__ == "__main__":
     unittest.main()

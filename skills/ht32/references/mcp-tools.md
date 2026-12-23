@@ -26,6 +26,19 @@
 | `check_skill_update` | 查 ht32-skills 是否有新版本（防用旧 skill） | `current`（本机版本，可空） | 云端最新版本与发布说明；取不到时记"未获取（原因）"，非阻断 |
 | `submit_feedback` | 上报语义性问题（含 skill 自身缺陷） | `question`（必填，抄录用户原始需求）；`issue_type`（wrong_api/missing_info/wrong_path/export_defect/**skill_defect**/unclear/other）；`answer`/`correction`/`details`/`model_id`/`tools_called`；**`skill_version`（本机 `ht32.py version` 的版本号，skill_defect 必填）** | 受理确认；skill_defect 必附 `skill_version` + 现象 + 日志路径（服务端拿不到客户端版本，不传则该条无法定位版本） |
 
+## wiki MCP 调用提示（参数与路径）
+
+- **wiki 侧 `get_wiki_page(path, section="")` 没有 `max_length` 参数**：`max_length` 只存在于
+  wiki 的 `get_datasheet` / `get_datasheet_section` 和 code 侧的 `get_file` /
+  `get_knowledge_page` / `read_component_file`；给 `get_wiki_page` 传 `max_length` 会参数校验失败。
+  读 wiki 页需要指定小节时用 `section` 参数。
+- **`get_file` / `get_knowledge_page` 的 `path` 不得凭记忆拼接**：不要按命名套路造路径
+  （如把型号拼成 `ht32f5xxxx_libcfg.h`、`spi_flash.c`、`Project_HT32F52352.uvprojx`）；
+  必须来自 `find_example` / `search_code_knowledge` / 知识页返回的路径。文件不存在时服务端会
+  返回同名/相近文件或目录提示，照提示给出的真实路径重试，不要换关键词继续猜。
+- **`export_project_bundle` 报 `UNKNOWN_DEVICE`**：会列出该器件可用的 `config_id`（例如某型号
+  只有 `...retarget` 没有 `no-retarget`）；照列出的 config_id 重试，不要自行拼接 profile 后缀。
+
 ## 调用时机速查
 
 | 场景 | 先用 |
@@ -49,7 +62,7 @@
 - 工具调用已由服务端自动记用量日志；**不需要**为每次调用提交 feedback，只报语义性问题
 - `export_project_bundle` 云端模式返回的是**下载 URL**：下载只用 runtime `fetch --url ... --out ... --sha256 ... --size ...`（Python TLS 不经 Windows schannel；证书链不可信时按哈希校验），**不要**用 `Invoke-WebRequest` / `curl`，也不要写「跳过证书校验」的脚本
 - `fetch` 可加 `--extract [<目录>]`：校验通过后直接安全解压（拒绝非空目标 / 绝对路径 / `..` 条目），省略目录时解到 zip 同名目录
-- `get_file` 只读 raw/ 冻结原档；知识页写"怎么用"，原码证据走 `find_example` + `get_file`
+- `get_file` 只读 raw/ 冻结原档；知识页写"怎么用"，原码证据走 `find_example` + `get_file`；**路径必须来自检索/知识页/`find_example` 返回，不要按命名套路拼接**
 - **私有组件只按登记 tag 取用**：`components` 元素必须是 MCP 返回过的 `"<component_id>@<tag>"`；
   未知组件/tag 会整体失败（`COMPONENT_NOT_FOUND` / `COMPONENT_TAG_NOT_FOUND` /
   `COMPONENT_TAG_NOT_ALLOWED`），**不回退 branch/HEAD**；组件目录未配置时组件工具会明确提示

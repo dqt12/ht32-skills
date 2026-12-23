@@ -2,6 +2,15 @@
 
 对外发布版本的用户可感变更。内部开发版本号不逐一列出，公网版本可能跳号（各节末行注明）；升级方式见 [README.md](README.md)「安装」章节。
 
+## v1.2.3 · 2026-12-23
+
+环境检测与 MCP 调用提示修复批次：
+
+- **自定义 Keil 路径下的 DFP 探测**：`env check` 的 HT32 DFP 检测现在从实际 Keil 安装位置出发（`uv4_exe` 所在 Keil 根的 `Arm/Packs` 等目录、该根 `TOOLS.INI` 的 `RTEPATH`），再回退到旧的 `%LOCALAPPDATA%` / `C:/Keil_v5` 路径；Keil 装在非默认路径时也能找到 DFP。
+- **Wiki MCP 调用提示补齐**：`references/mcp-tools.md` 与 `workflows/dev-assist.md` 补充说明——`get_wiki_page(path, section)` 没有 `max_length` 参数；`get_file` 路径必须来自检索返回，不得自行拼接；`export_project_bundle` 报 `UNKNOWN_DEVICE` 时会列出该器件可用的 `config_id`。
+
+v1.2.2 为内部中间版本（主入口瘦身，未单独对外发布）；对外由 v1.2.1 直接到 v1.2.3。
+
 ## v1.2.1 · 2026-12-04
 
 反馈 16–22 的修复批次，集中在固件库更新与 Keil 调试器配置：
