@@ -192,6 +192,61 @@ class EnvironmentTest(unittest.TestCase):
         self.assertEqual(cmsis["items"], [])
         self.assertEqual(cmsis["suspected"], ["FriendlyName=Acme DAP Adapter"])
 
+    def test_cmsis_probe_uses_filtered_cim_query_and_longer_timeout(self):
+        """合泰探针靠 VID/PID 识别；探测走按 DAP 候选过滤的 CIM 查询并把
+        PowerShell 冷启动超时从 10s 放宽到 30s，不再全量拉 Win32_PnPEntity。"""
+        recorded = {}
+
+        def fake_run(argv, **kwargs):
+            recorded["argv"] = list(argv)
+            recorded["timeout"] = kwargs.get("timeout")
+            payload = [{"Name": "USB Input Device", "FriendlyName": None,
+                        "PNPDeviceID": r"USB\VID_04D9&PID_802F&MI_00\9&1"}]
+            return subprocess.CompletedProcess(argv, 0,
+                                               stdout=json.dumps(payload).encode("utf-8"),
+                                               stderr=b"")
+
+        with patch("ht32_runtime.environment.subprocess.run", side_effect=fake_run):
+            found = enumerate_cmsis_dap(platform="nt")
+
+        command = recorded["argv"][-1]
+        self.assertIn("Get-CimInstance Win32_PnPEntity -Filter", command)
+        self.assertIn("VID_04D9&PID_802F", command)
+        self.assertGreaterEqual(recorded["timeout"], 30)
+        self.assertEqual(len(found["confirmed"]), 1)
+        self.assertFalse(found["probe_limited"])
+
+    def test_cmsis_timeout_falls_back_to_registry_and_reports_diagnostics(self):
+        """CIM 查询超时不再静默：回退注册表仍能识别合泰探针，并带
+        probe_limited/diagnostics 供 env check 警告使用。"""
+        with patch("ht32_runtime.environment._powershell_pnp_instances",
+                   side_effect=subprocess.TimeoutExpired("powershell.exe", 30)), \
+             patch("ht32_runtime.environment._registry_usb_descriptions",
+                   return_value=[r"USB\VID_04D9&PID_802F\9&1 | FriendlyName=USB Input Device"]):
+            found = enumerate_cmsis_dap(platform="nt")
+
+        self.assertTrue(found["probe_limited"])
+        self.assertEqual(len(found["confirmed"]), 1)
+        self.assertTrue(any("TimeoutExpired" in item for item in found["diagnostics"]))
+        self.assertIn("已回退注册表枚举", found["diagnostics"])
+
+    @patch("ht32_runtime.environment.enumerate_serial_ports", return_value=[])
+    @patch("ht32_runtime.environment.enumerate_jlink_probes", return_value=[])
+    @patch("ht32_runtime.environment.enumerate_cmsis_dap")
+    @patch("ht32_runtime.environment.find_ht32_dfp", return_value=[])
+    @patch("ht32_runtime.environment.find_jlink_tools", return_value={"commander": None, "gdb_server": None, "rtt_client": None})
+    @patch("ht32_runtime.environment.find_uv4", return_value=None)
+    def test_env_observation_surfaces_probe_limited_and_diagnostics(
+        self, _find_uv4, _find_jlink, _find_dfp, enumerate_dap, _enumerate_jlink, _enumerate_serial
+    ):
+        enumerate_dap.return_value = {"confirmed": [], "suspected": [],
+                                      "probe_limited": True,
+                                      "diagnostics": ["CIM/PowerShell 枚举失败：TimeoutExpired"]}
+        cmsis = check_environment({})["cmsis_dap"]
+        self.assertFalse(cmsis["available"])
+        self.assertTrue(cmsis["probe_limited"])
+        self.assertEqual(cmsis["diagnostics"], ["CIM/PowerShell 枚举失败：TimeoutExpired"])
+
 
 class JLinkProbesTest(unittest.TestCase):
     """探针枚举必须走 -CommanderScript(ShowEmuList)：V756d 不认识 -USBList

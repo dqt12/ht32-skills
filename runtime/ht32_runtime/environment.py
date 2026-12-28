@@ -325,6 +325,21 @@ HOLTEK_DAP_IDS = ("vid_04d9&pid_802f", "vid_04d9&pid_807c")
 _MARKERS = ("cmsis-dap", "daplink", "dap-link", "e-link", "ulink",
             "vid_0d28", "vid_c251", "vid_1241") + HOLTEK_DAP_IDS
 
+# 探测专用的 WQL 过滤：只取 DAP 候选，避免一次拉全量 Win32_PnPEntity。
+# 实机反馈：机器上 PnP 设备多或 PowerShell 冷启动时，全量查询会超过原来的
+# 10s 超时；超时后又静默回退注册表、回退未产出，于是把在用的合泰探针
+# （VID_04D9&PID_802F）误报为未检测到。探测查询只筛候选并把超时放宽到 30s，
+# 失败原因由 diagnostics/probe_limited 带回（串口枚举仍走全量查询）。
+_CMSIS_DAP_PNP_FILTER = (
+    "PNPDeviceID LIKE '%VID_04D9&PID_802F%' OR PNPDeviceID LIKE '%VID_04D9&PID_807C%' "
+    "OR PNPDeviceID LIKE '%VID_0D28%' OR PNPDeviceID LIKE '%VID_C251%' "
+    "OR PNPDeviceID LIKE '%VID_1241%' OR Name LIKE '%CMSIS-DAP%' "
+    "OR Name LIKE '%DAPLink%' OR Name LIKE '%DAP-Link%' OR Name LIKE '%e-Link%' "
+    "OR Name LIKE '%ULINK%' OR Name LIKE '%DAP%'"
+)
+_PNP_PROJECTION = " | Select-Object Name,FriendlyName,PNPDeviceID | ConvertTo-Json -Compress"
+PNP_QUERY_TIMEOUT = 30
+
 
 def _classify_cmsis_dap(descriptions) -> dict[str, list[str]]:
     confirmed: list[str] = []
@@ -353,12 +368,16 @@ def _decode_console_bytes(raw: bytes) -> str:
     return raw.decode("utf-8", errors="replace")
 
 
-def _powershell_pnp_instances() -> list[dict[str, object]]:
+def _powershell_pnp_instances(timeout: float = PNP_QUERY_TIMEOUT,
+                              filter_expr: str = "") -> list[dict[str, object]]:
+    query = "Get-CimInstance Win32_PnPEntity"
+    if filter_expr:
+        query += f' -Filter "{filter_expr}"'
     command = [
         "powershell.exe", "-NoProfile", "-NonInteractive", "-Command",
-        "Get-CimInstance Win32_PnPEntity | Select-Object Name,FriendlyName,PNPDeviceID | ConvertTo-Json -Compress",
+        query + _PNP_PROJECTION,
     ]
-    completed = subprocess.run(command, capture_output=True, timeout=10, shell=False)
+    completed = subprocess.run(command, capture_output=True, timeout=timeout, shell=False)
     if completed.returncode != 0 or not completed.stdout or not completed.stdout.strip():
         return []
     payload = json.loads(_decode_console_bytes(completed.stdout))
@@ -385,30 +404,42 @@ def _registry_usb_descriptions(registry) -> list[str]:
     return descriptions
 
 
-def enumerate_cmsis_dap(*, pnp_provider=None, registry=None, platform: str | None = None) -> dict[str, list[str]]:
+def enumerate_cmsis_dap(*, pnp_provider=None, registry=None,
+                        platform: str | None = None) -> dict[str, object]:
     if (platform or os.name) != "nt":
-        return {"confirmed": [], "suspected": []}
+        return {"confirmed": [], "suspected": [], "probe_limited": False, "diagnostics": []}
+    diagnostics: list[str] = []
+    pnp_error = ""
+    instances: list[dict[str, object]] = []
     if pnp_provider is not None:
         instances = pnp_provider()
     elif registry is None:
         try:
-            instances = _powershell_pnp_instances()
-        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError):
+            # 探测时用按 VID/PID/名称过滤的 CIM 查询，并给 PowerShell 冷启动留足 30s。
+            instances = _powershell_pnp_instances(filter_expr=_CMSIS_DAP_PNP_FILTER)
+        except (OSError, subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
+            pnp_error = f"{type(exc).__name__}: {exc}".strip().rstrip(":")
+            diagnostics.append(f"CIM/PowerShell 枚举失败：{pnp_error}")
             instances = []
-    else:
-        instances = []
     if instances:
         descriptions = [
             " | ".join(f"{key}={item.get(key)}" for key in ("Name", "FriendlyName", "PNPDeviceID") if item.get(key))
             for item in instances
         ]
-        return _classify_cmsis_dap(descriptions)
+        found = _classify_cmsis_dap(descriptions)
+        return {"confirmed": found["confirmed"], "suspected": found["suspected"],
+                "probe_limited": False, "diagnostics": []}
     try:
         if registry is None:
             import winreg as registry
-        return _classify_cmsis_dap(_registry_usb_descriptions(registry))
-    except OSError:
-        return {"confirmed": [], "suspected": []}
+        found = _classify_cmsis_dap(_registry_usb_descriptions(registry))
+    except OSError as exc:
+        diagnostics.append(f"注册表回退失败：{type(exc).__name__}: {exc}")
+        found = {"confirmed": [], "suspected": []}
+    if pnp_error:
+        diagnostics.append("已回退注册表枚举")
+    return {"confirmed": found["confirmed"], "suspected": found["suspected"],
+            "probe_limited": bool(pnp_error), "diagnostics": diagnostics}
 
 
 def enumerate_serial_ports() -> list[str]:
@@ -575,7 +606,10 @@ def check_environment(tools: dict[str, str | None],
         "armcc": armcc_info(uv4),
         "dfp": {"available": bool(dfp), "items": dfp, "packs": dfp_packs,
                 "requirement": dfp_requirement_status(dfp_packs, requirement)},
-        "cmsis_dap": {"available": bool(cmsis["confirmed"]), "items": cmsis["confirmed"], "suspected": cmsis["suspected"]},
+        "cmsis_dap": {"available": bool(cmsis["confirmed"]), "items": cmsis["confirmed"],
+                      "suspected": cmsis["suspected"],
+                      "probe_limited": bool(cmsis.get("probe_limited")),
+                      "diagnostics": cmsis.get("diagnostics") or []},
         "jlink_tools": {"available": bool(jlink["commander"] and jlink["gdb_server"]), "items": jlink},
         "keil_jlink_dll": keil_jlink_dll(uv4, jlink["commander"]),
         "jlink_probes": {"available": bool(probes), "items": probes},

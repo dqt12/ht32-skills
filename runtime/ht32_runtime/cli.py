@@ -288,6 +288,13 @@ def _execute(args):
         optional_missing = [key for key in ("dfp", "cmsis_dap", "serial_ports", "clang_format") if not result.observations[key]["available"]]
         if optional_missing:
             result.warnings.append("未检测到: " + ", ".join(optional_missing))
+        cmsis = result.observations.get("cmsis_dap") or {}
+        if cmsis.get("probe_limited") and not cmsis.get("available"):
+            detail = "；".join(cmsis.get("diagnostics") or [])
+            result.warnings.append(
+                "CMSIS-DAP 枚举受限（CIM/PowerShell 查询失败或超时，已回退注册表）"
+                + (f"：{detail}" if detail else "")
+                + "；若已接探针仍报未检测到请重试（PowerShell 冷启动可能较慢）")
         dll = result.observations.get("keil_jlink_dll") or {}
         if dll.get("status") == "outdated":
             result.warnings.append(
